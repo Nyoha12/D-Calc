@@ -35,6 +35,8 @@ For position settings and insertion marks in millimetres, see the
 
 [Save and reopen a complete program](project_specs/POSITION_PROGRAM_01.md)
 with `python -m tools.position_sheet --program concert.json`.
+Append `--html fiche.html` to [compare settings and insertion marks
+in an offline graphical view](project_specs/POSITION_VIEW_01.md).
 
 ## Current CLI / optimizer status
 

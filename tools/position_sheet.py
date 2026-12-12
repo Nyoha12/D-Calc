@@ -313,7 +313,7 @@ def render_sheet(report):
     return text
 
 
-_OPEN_USAGE = "--program FICHIER [--summary | --text | --json]"
+_OPEN_USAGE = "--program FICHIER [--summary | --text | --json] ou --program FICHIER --html FICHE.html"
 
 
 class _ProgramParser(comparison._Parser):
@@ -324,6 +324,8 @@ class _ProgramParser(comparison._Parser):
 def _program_options(parser):
     parser.add_argument("--program", action=music._Once, metavar="FICHIER",
                         help=f"rouvrir sans ressaisie : {_OPEN_USAGE}")
+    parser.add_argument("--html", action=music._Once, metavar="FICHE.html",
+                        help="avec --program, créer une fiche graphique autonome dans un nouveau fichier")
     parser.add_argument("--summary", action=music._Once, nargs=0, const=True,
                         help="avec --program, lire les objectifs puis les réglages")
 
@@ -338,8 +340,13 @@ def _reopen(argv):
     for mode in ("text", "json"):
         modes.add_argument("--" + mode, dest="mode", action=music._Once, nargs=0, const=mode)
     args = parser.parse_args(argv)
-    if args.summary and args.mode is not None:
+    if sum(x is not None for x in (args.summary, args.mode, args.html)) > 1:
         parser.error("une seule vue")
+    if args.html is not None:
+        from tools import position_view
+
+        position_view.export_html(args.program, args.html)
+        return "Fiche créée. Ouvrir le fichier HTML dans un navigateur."
     report = program.open_program(args.program)
     if args.summary:
         return program.render_summary(report)
@@ -377,8 +384,8 @@ def main(argv=None):
             print(_reopen(argv))
             return 0
         args = parser.parse_args(argv)
-        if args.summary or (args.save_marks is not None and args.save_program is not None):
-            parser.error("--summary requiert --program ; une seule sauvegarde à la fois")
+        if args.summary or args.html is not None or (args.save_marks is not None and args.save_program is not None):
+            parser.error("--summary ou --html requiert --program ; une seule sauvegarde à la fois")
         local = [(priorities._rank(rank), slot, key) for rank, slot, key in args.prefer or ()]
         links = [(priorities._rank(rank), key) for rank, key in args.prefer_interval or ()]
         options = dict(slots=args.slot, targets=args.target or (), locks=args.lock or (),

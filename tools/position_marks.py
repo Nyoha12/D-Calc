@@ -124,7 +124,7 @@ def _validate(bindings, request):
     return checked
 
 
-def _mark(cid, position, config, assembly, file_sha, blocks):
+def _mark(cid, position, config, assembly, file_sha, blocks, sections):
     result = assembly.generate(config)
     pieces = [dict(piece_id=p["piece_id"], kind=p["kind"], material_id=p["material_id"],
                    stock_length_mm=p["stock_length_m"] * 1000) for p in result["bom"]]
@@ -134,13 +134,18 @@ def _mark(cid, position, config, assembly, file_sha, blocks):
         slides.append(dict(block_id=row["block_id"], inner=block["inner"], outer=block["outer"],
                            orientation=row["orientation"], q_mm=row["q_m"] * 1000,
                            overlap_mm=row["overlap_m"] * 1000, deployed_mm=row["deployed_m"] * 1000))
+    if sections is not None:
+        # Données transitoires pour le dessin, jamais dans le rapport signé.
+        fixed = {p["piece_id"] for p in pieces if p["kind"] == "fixed"}
+        spans = [s for s in result["spans"] if s["piece_id"] in fixed]
+        sections[cid, position] = spans, result["positions"]
     return dict(candidate_or_assembly_id=cid, position_id=position, configuration_id=config,
                 assembly_id=result["design"].metadata["assembly_id"], assembly_file_sha256=file_sha,
                 assembly_sha256=assembly.sha256, profile_sha256=result["profile_sha256"],
                 deployed_length_mm=result["deployed_length_m"] * 1000, pieces=pieces, slides=slides)
 
 
-def _generate(bindings, design, expected):
+def _generate(bindings, design, expected, sections):
     try:
         import yaml
         from didgeridoo_optimizer.geometry.assemblies import Assembly, read_assembly
@@ -158,7 +163,7 @@ def _generate(bindings, design, expected):
             assembly, file_sha, blocks = cache[path]
             if config not in assembly.configurations:
                 raise MarksError("configuration absente de l’assemblage indiqué")
-            mark = _mark(cid, position, config, assembly, file_sha, blocks)
+            mark = _mark(cid, position, config, assembly, file_sha, blocks, sections)
             if design != "kit" and bool(mark["slides"]) != (design == "adjustable"):
                 raise MarksError("type d’assemblage incompatible avec la demande fixe ou à coulisse")
             if expected is not None and any(expected[index][key] != mark[key] for key in _IDENTITY):
@@ -171,7 +176,7 @@ def _generate(bindings, design, expected):
     return marks
 
 
-def build_workshop(request, anchors, *, bindings=(), marks=None, save_marks=None, **options):
+def build_workshop(request, anchors, *, bindings=(), marks=None, save_marks=None, _sections=None, **options):
     """Reprendre les options de build_sheet ; liens explicites ou fichier de liens local."""
     if marks is not None and (bindings or save_marks is not None):
         raise MarksError("--marks s’utilise sans --bind ni --save-marks")
@@ -186,7 +191,7 @@ def build_workshop(request, anchors, *, bindings=(), marks=None, save_marks=None
         bindings, expected = _load(_path(marks), pins)
     catalog = feasible["reference"]["request"]
     checked = _validate(bindings, catalog)
-    linked = _generate(checked, catalog["design"], expected) if checked else []
+    linked = _generate(checked, catalog["design"], expected, _sections) if checked else []
     report = dict(schema="dcalc.position_marks.report.v1", sheet=original, origin="user_declared",
                   pins=pins, marks=linked)
     sheet.cart._output_size(len(evidence["encode"](report)))
@@ -248,14 +253,8 @@ def _setting(slot, mark):
             yield f"    {slide['block_id']} : {' → '.join(pair)} | q {q} mm | recouvrement {overlap} mm"
 
 
-def _lines(report):
-    original = report["sheet"]
+def _verdict(original):
     ranking = original["priorities"]["ranking"]
-    feasible = original["priorities"]["feasibility"]
-    request = feasible["reference"]["request"]
-    common = request["quantifier"] == "shared"
-    policy = "réglage commun" if common else "réglage par scénario"
-    design = sheet.music._DESIGNS[request["design"]]
     cards = {c["candidate_or_assembly_id"]: c for c in original["candidates"]}
     leaders = ranking["best_observed"]
     if ranking["selection"] is not None:
@@ -267,6 +266,18 @@ def _lines(report):
     else:
         leaders = [cid for cid, card in cards.items() if card["groups"]]
         verdict = "Témoin de faisabilité" if leaders else "Aucun témoin complet"
+    return cards, leaders, verdict
+
+
+def _lines(report):
+    original = report["sheet"]
+    ranking = original["priorities"]["ranking"]
+    feasible = original["priorities"]["feasibility"]
+    request = feasible["reference"]["request"]
+    common = request["quantifier"] == "shared"
+    policy = "réglage commun" if common else "réglage par scénario"
+    design = sheet.music._DESIGNS[request["design"]]
+    cards, leaders, verdict = _verdict(original)
     if not leaders:
         yield f"{verdict} · {design} · {policy}."
         for cid, card in cards.items():

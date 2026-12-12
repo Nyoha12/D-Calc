@@ -68,7 +68,7 @@ def _decode(path):
         raise ProgramError("format de programme invalide ; utiliser --save-program pour le créer") from None
 
 
-def _run(doc, folder, expected=None):
+def _run(doc, folder, expected=None, *, sections=None):
     """Une seule admission des sources. Les contraintes métier restent dans la fiche."""
     options = doc["options"]
     evidence["exact"](options, ("slots", *_DEFAULTS))
@@ -95,7 +95,7 @@ def _run(doc, folder, expected=None):
 
     if doc["workshop"]:
         links = [(cid, position, folder / name, config) for cid, position, name, config in doc["bindings"]]
-        result = atelier.build_workshop(request, anchors, bindings=links, marks=marks, **options)
+        result = atelier.build_workshop(request, anchors, bindings=links, marks=marks, _sections=sections, **options)
         if marks and hashlib.sha256(_read(marks)).hexdigest() != pins["marks_sha256"]:
             raise ProgramError("fichier de liens modifié pendant la lecture")
     else:
@@ -106,12 +106,12 @@ def _run(doc, folder, expected=None):
     return result, pins
 
 
-def open_program(path):
+def open_program(path, *, _sections=None):
     """Réadmettre le programme local et retourner la fiche ou la vue atelier régénérée."""
     path = _path(path)
     doc = _decode(path)
     try:
-        result, _ = _run(doc, path.parent, doc["pins"])
+        result, _ = _run(doc, path.parent, doc["pins"], sections=_sections)
         return result
     except (ProgramError, comparison.EvidenceError, atelier.MarksError):
         raise
@@ -197,15 +197,22 @@ def _goals(report):
         yield f"Liens déclarés : {len(marks)} sur {count} positions du catalogue."
     else:
         yield "Aucun lien de montage."
+
+
+def _summary(report):
+    yield from _goals(report)
+    workshop = "sheet" in report
+    original = report["sheet"] if workshop else report
+    request = original["priorities"]["feasibility"]["reference"]["request"]
     yield ""
     yield atelier.render_workshop(report if workshop else dict(sheet=original, marks=[]))
-    if len(marks) < count:
+    if len(report.get("marks", [])) < sum(len(c["configurations"]) for c in request["candidates"]):
         yield ("Pour compléter les liens, reprendre la commande initiale avec --bind "
                "et choisir un nouveau fichier avec --save-program.")
 
 
 def render_summary(report):
     """Objectifs avant réglages, y compris si aucun réglage n'est admissible."""
-    text = "\n".join(_goals(report))
+    text = "\n".join(_summary(report))
     sheet.cart._output_size(len(text.encode()))
     return text
