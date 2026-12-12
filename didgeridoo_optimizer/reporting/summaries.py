@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+import json
+import math
+from typing import Any, Mapping, NamedTuple, Sequence
 
 
 INTERPRETATION_DISCLAIMER = (
@@ -112,6 +114,81 @@ def summarize_design(result: Mapping[str, Any], language: str = 'fr') -> str:
     return ' '.join(lines)
 
 
+class ProfileReadout(NamedTuple):
+    total_length_cm: float
+    profile_cm: str
+    description: str
+
+
+def profile_readout(result: Mapping[str, Any]) -> ProfileReadout | None:
+    """Read the evaluated physical segments, never the genome or analysis mesh."""
+    def field(obj, name, default=None):
+        return obj.get(name, default) if isinstance(obj, Mapping) else getattr(obj, name, default)
+
+    segments = field(result.get('design'), 'segments')
+    if not isinstance(segments, (list, tuple)) or not segments:
+        return None
+
+    parts = []
+    position = 0.0
+    inlet = field(segments[0], 'd_in_cm')
+    minimum = (math.inf, 0.0)
+    for segment in segments:
+        kind = field(segment, 'kind')
+        material = field(segment, 'material_id')
+        params = field(segment, 'profile_params', {})
+        if not isinstance(kind, str) or not kind.strip() or not isinstance(material, str) or not material.strip():
+            return None
+        if not isinstance(params, Mapping):
+            return None
+        length, start, end = (field(segment, key) for key in ('length_cm', 'd_in_cm', 'd_out_cm'))
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < math.inf
+                   for v in (length, start, end)):
+            return None
+        next_position = position + length
+        if not math.isfinite(next_position):
+            return None
+        minimum = min(minimum, (start, position), (end, next_position))
+        flare = ''
+        if kind in ('flare_exponential', 'flare_powerlaw'):
+            key = 'power' if kind == 'flare_powerlaw' and 'power' in params else 'flare_parameter'
+            if key in params:
+                value = params[key]
+                if not isinstance(value, (int, float)) or isinstance(value, bool) or not -math.inf < value < math.inf:
+                    return None
+                flare = f' {key}={value:.12g}'
+        parts.append(f'{position:.12g}–{next_position:.12g} cm : Ø {start:.12g}→{end:.12g} cm, '
+                     f'{kind}{flare}, {json.dumps(material, ensure_ascii=False)}')
+        position = next_position
+
+    diameter, at = minimum
+    count = len(parts)
+    description = (
+        f"{position:.12g} cm ; {count} tronçon{'s' if count > 1 else ''} ; "
+        f"Ø entrée/sortie {inlet:.12g}/{end:.12g} cm ; Ø min. {diameter:.12g} cm à {at:.12g} cm"
+    )
+    return ProfileReadout(position, ' | '.join(parts), description)
+
+
+def _compare_profiles(ranked: Sequence[Mapping[str, Any]]) -> list[str]:
+    lines = ['Profils : première position du diamètre minimal, mesurée depuis l’entrée aux limites des tronçons.',
+             'La première résonance passive ne démontre ni la note jouée ni l’accès à un toot.']
+    for index, item in enumerate(ranked[:3], 1):
+        result = item.get('result', item) if isinstance(item, Mapping) else None
+        if not isinstance(result, Mapping):
+            lines.append(f"- {index}. Résultat non renseigné")
+            continue
+        profile = profile_readout(result)
+        description = profile.description if profile else 'profil non renseigné'
+        features = result.get('features')
+        frequency = features.get('f0_hz') if isinstance(features, Mapping) else None
+        peak = 'non renseignée'
+        if type(frequency) in (float, int) and 0 < frequency < math.inf:
+            peak = f'{frequency:.6g} Hz'
+        lines.append(f"- {index}. {_display(result.get('design_id'))} : {description} ; résonance : {peak}")
+    return lines
+
+
 def summarize_post_run_interpretation(
     summary: Mapping[str, Any],
     *,
@@ -216,9 +293,10 @@ def summarize_post_run_interpretation(
         "\n".join(
             [
                 "Alternatives to inspect",
+                *(_compare_profiles(top_20) if top_20_count else []),
                 (
-                    "- top20_scores.csv peut être consulté pour comparer des compromis calculés "
-                    f"({top_20_count} candidat(s) dans le payload courant)."
+                    f"- Nombre de propositions : {top_20_count}."
+                    + (" Profils et étapes de calcul : top20_scores.csv." if exports_map.get('top20_csv') else "")
                 ) if top_20_count else "- Aucun candidat dans le tableau de cette exécution.",
                 "- Ce fichier ne choisit pas automatiquement une meilleure alternative physique.",
             ]
