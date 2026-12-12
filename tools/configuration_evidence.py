@@ -44,11 +44,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Conformité par configuration à partir de preuves acquises")
     parser.add_argument("--request", required=True, type=Path, help="demande figée JSON")
     parser.add_argument("--anchors", required=True, type=Path, help="ancrages de confiance JSON")
-    parser.add_argument("--text", action="store_true", help="synthèse française au lieu du rapport JSON")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--diagnostic", action="store_true", help="détail des décisions et des preuves")
+    modes.add_argument("--text", action="store_true", help="synthèse française au lieu du rapport JSON")
     args = parser.parse_args(argv)
     try:
         report = evaluate(_load(args.request), _load(args.anchors))
-        output = describe(report) if args.text else json.dumps(report, ensure_ascii=False, allow_nan=False)
+        if args.diagnostic:
+            path = Path(__file__).resolve().with_name("configuration_diagnostic.py")
+            output = runpy.run_path(str(path))["render_diagnostic"](report)
+        else:
+            output = describe(report) if args.text else json.dumps(report, ensure_ascii=False, allow_nan=False)
         if len(output.encode()) >= 8 * 1024**2:
             raise ValueError("rapport supérieur au budget de sortie")
         print(output)
@@ -56,7 +62,9 @@ def main(argv=None):
             return 2
         return 0 if report["status"] == "pass" else 1
     except _api["ERRORS"] as error:
-        print(f"Lecture refusée : {error}", file=sys.stderr)
+        # Filesystem exceptions may include private archive paths.
+        detail = "vérifier les documents, les ancrages et les budgets" if args.diagnostic else error
+        print(f"Lecture refusée : {detail}", file=sys.stderr)
         return 3
 
 
