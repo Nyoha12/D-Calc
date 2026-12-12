@@ -178,6 +178,69 @@ optimization:
   including the first narrowest segment endpoint and the passive resonance.
   Use the full JSON/YAML design for exact dimensions.
 
+### When to use coverage search
+
+Set `optimization.search_mode: coverage` to spread a fixed number of trials.
+The default, `classic`, preserves the previous search and preview. Other
+values are errors. To try a small grid, merge these fields into the starter
+example (one allowed material, no bell):
+
+```yaml
+geometry_constraints:
+  body_segments: {min_count: 1, max_count: 1, min_length_cm: 100, max_length_cm: 100}
+  diameter_cm: {min: 2, max: 6, step: 1}
+  allow_steps: false
+  allow_reverse_taper: true
+optimization:
+  search_mode: coverage
+  random_initial_population: 10
+  generations: 4
+  linear_budget: 40
+  keep_top_n_linear: 12
+  top_n_for_robustness: 6
+```
+
+- **Size the search first.** `--dry-run` adds `mode`, `domain_size` and
+  `budget_sufficient` to `search_plan`. Here there are 5 cylinders and 25
+  cones (including constant cones): 30 constructions, not 30 different
+  bores. Expect `exact`, at most 30 evaluations, 12 retained profiles and 6
+  robustness checks. Set the budget to 29 to sample without replacement
+  instead: the sampler rotates through type families and mixes grid corners
+  with other points. Raising the budget cannot exceed population × generations.
+  The separate runtime estimator can still count all 40 trials.
+- **Know the limits.** Exact traversal requires one or two fixed-count,
+  fixed-length body sections, continuous joints, reverse tapers allowed,
+  no bell and a single explicitly allowed material. With n diameter ticks
+  and k sections, the grid has n × (n + 1)^k constructions. The budget must
+  cover that size *and* the size must be at most 4096. Otherwise expect
+  `hybrid`. Size and budget sufficiency are null for unrecognized domains.
+  For broader designs, search mixes exploration of the permitted ranges
+  with variation of ranked proposals. Bounded retries for duplicates can
+  stop the search below budget without exhausting the design space. The
+  existing body and bell material recommendations still apply. Coverage
+  changes geometry sampling, not material eligibility or calibration.
+- **Budget later checks separately.** For a truncated quota K ≥ 2, coverage
+  keeps the winner and reserves up to ceil(K/4) places for profiles far
+  from it in ordered construction dimensions, types and materials. At
+  fixed capacity this can displace a higher-ranked candidate. The fraction
+  is a search heuristic, not an acoustically calibrated parameter. With
+  `diversify_profiles: true`, family representatives have priority. Remaining
+  places go by rank. Selected profiles retain their ranking order. Inspect
+  several seeds (`project.random_seed`) on partial searches and compare
+  distinct profiles and refinement data at the same budgets.
+- **Read the evidence.** The returned report and JSON/YAML summaries include
+  `search_coverage` for both modes. `linear_domain_exhausted` requires the
+  actual profile set to match the entire planned exact grid. This says
+  nothing about acoustic validity or whether later checks covered it.
+  `distinct_profiles`, `admissible_profiles` and `retained_profiles` refer
+  to the linear stage. ID-only trials count as unidentified, not repeats.
+  Families are ordered segment types; `families_without_refinement` counts
+  observed families with no identified later calls, including rejected
+  families. For each later phase compare `calls`, `distinct_profiles`,
+  `profiles_with_data` (same evidence rule as CSV) and `families_without_data`.
+  Inspect `post_run_interpretation.txt` for the short French account. Neither
+  mode certifies a global optimum, a played note or a sound.
+
 ## 4. Config v1 compatibility policy
 
 This is a minimal compatibility policy for `dcalc.optimizer.config.v1`, not a full schema framework and not a promise to stabilize every field in `CONFIG_TEMPLATE_V1.yaml`.

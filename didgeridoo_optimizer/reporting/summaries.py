@@ -189,6 +189,35 @@ def _compare_profiles(ranked: Sequence[Mapping[str, Any]]) -> list[str]:
     return lines
 
 
+def _coverage_lines(coverage: Mapping[str, Any] | None) -> list[str]:
+    if not coverage:
+        return []
+    size = coverage["domain_size"]
+    mode = {"classic": "classique", "exact": "grille", "hybrid": "hybride"}[coverage["mode"]]
+    domain = f" sur {size}" if size is not None else ""
+    lines = [
+        f"- Recherche {mode} : {coverage['evaluations']} évaluations linéaires ; "
+        f"{coverage['distinct_profiles']} constructions distinctes{domain} ; "
+        f"{coverage['repeated_evaluations']} répétitions et {coverage['unidentified_evaluations']} sans profil complet.",
+        f"- À cette étape : {coverage['admissible_profiles']} constructions admissibles ; "
+        f"{coverage['retained_profiles']} retenues. Sur {coverage['observed_families']} familles observées, "
+        f"{coverage['families_without_refinement']} sans appel de contrôle complémentaire.",
+    ]
+    for key, label in (("robustness", "Robustesse"), ("nonlinear", "Simulation non linéaire")):
+        data = coverage[key]
+        if key == "nonlinear" and not coverage["nonlinear_enabled"] and not data["calls"]:
+            lines.append("- Simulation non linéaire désactivée.")
+        else:
+            lines.append(f"- {label} : {data['calls']} appels ; {data['distinct_profiles']} profils distincts, "
+                         f"{data['profiles_with_data']} avec données ; {data['families_without_data']} familles sans données.")
+    if coverage["linear_domain_exhausted"]:
+        lines.append("- Toute la grille a été visitée au stade linéaire seulement.")
+    else:
+        lines.append("- Couverture exhaustive de la recherche non établie.")
+    lines.append("- Une donnée disponible ne prouve ni la réussite du contrôle ni un optimum global.")
+    return lines
+
+
 def summarize_post_run_interpretation(
     summary: Mapping[str, Any],
     *,
@@ -235,6 +264,7 @@ def summarize_post_run_interpretation(
                     f"({_display(summary_map.get('config_schema_status'))})"
                 ),
                 *runtime_lines,
+                *_coverage_lines(summary_map.get("search_coverage")),
                 f"- Linear phase : {_phase_line(summary_map.get('linear_results'))}",
                 f"- Robustness phase : {_phase_line(summary_map.get('robust_results'))}",
                 f"- Nonlinear phase : {_phase_line(summary_map.get('nonlinear_results'))}",

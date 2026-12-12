@@ -59,6 +59,38 @@ class SearchSpace:
     def sample_random(self) -> dict[str, Any]:
         return self._sample_topology(self.rng.choice(self._allowed_topologies()))
 
+    def sample_wide(self, *, edges: bool = False) -> dict[str, Any]:
+        """Draw across the full allowed intervals, without conventional-size priors."""
+        bounds, rng = self.bounds, self.rng
+
+        def draw(interval):
+            return rng.choice(interval) if edges else rng.uniform(*interval)
+
+        def diameter(interval):
+            tick = rng.choice(interval) if edges else rng.randint(*interval)
+            return bounds.diameter_at(tick)
+
+        count, with_bell = rng.choice(bounds.layouts)
+        bodies = []
+        for _ in range(count):
+            kind = rng.choice(("cylinder", "cone"))
+            inlet = diameter(bounds.grid)
+            bodies.append(dict(kind=kind, length_cm=draw(bounds.length),
+                               d_in_cm=inlet, d_out_cm=inlet if kind == "cylinder" else diameter(bounds.grid),
+                               material_id=rng.choice(self.allowed_body_material_ids), profile_params={}))
+        bell = None
+        if with_bell:
+            kind = rng.choice(bounds.bells)
+            params = {}
+            if kind == "flare_exponential":
+                params["flare_parameter"] = draw(bounds.flare)
+            if kind == "flare_powerlaw":
+                params["power"] = draw(bounds.flare)
+            bell = dict(kind=kind, length_cm=draw(bounds.bell_length),
+                        d_in_cm=diameter(bounds.throat), d_out_cm=diameter(bounds.exit),
+                        material_id=rng.choice(self.allowed_bell_material_ids), profile_params=params)
+        return self._offspring(bodies, bell, "coverage_edge" if edges else "coverage_wide", [])
+
     def _draw(self, bounds, preferred):
         """Use conventional sizes as a prior only if that interval permits variation."""
         lo, hi = max(bounds[0], preferred[0]), min(bounds[1], preferred[1])

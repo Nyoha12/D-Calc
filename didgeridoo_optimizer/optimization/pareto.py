@@ -17,6 +17,13 @@ class ParetoOptimizer:
     ) -> dict[str, Any]:
         cfg = dict(config or {})
         check_required_objectives(cfg)
+        mode = (cfg.get("optimization") or {}).get("search_mode", "classic")
+        if mode == "coverage":
+            from .coverage_search import run_coverage
+
+            return run_coverage(self, evaluator, search_space, cfg)
+        if mode != "classic":
+            raise ValueError("optimization.search_mode must be classic or coverage")
         population = self.initialize_population(search_space, cfg)
         evaluated_history: list[dict[str, Any]] = []
         generations = max(1, int(dict(cfg.get("optimization", {}) or {}).get("generations", 1)))
