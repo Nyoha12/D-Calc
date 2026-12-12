@@ -5,6 +5,7 @@ import copy
 import math
 
 from .design_contract import obj, number, integer, identifier
+from .played_witness import validate_policy
 from ..nonlinear import register_target as rt
 from ..nonlinear.passive_fit import quality_gates, completion_spec
 from ..pipeline.paired_onset import RECIPE
@@ -96,6 +97,7 @@ def validate_job(raw):
         if ident in ids:
             raise ValueError('Duplicate scenario')
         ids.add(ident)
+    validate_policy(raw)
     validate_fit(raw['fit'])
     return unsupported
 
@@ -295,8 +297,11 @@ def build_coupled_directions(variables, starts):
     return dict(method='start_secants_v1', variable_order=[v['id'] for v in variables], directions=directions)
 
 
-def poll(variables, initial, alternatives, search, maximum, evaluate, *, descriptive=False, checkpoint=None, starts=None):
+def poll(variables, initial, alternatives, search, maximum, evaluate, *, descriptive=False, checkpoint=None,
+         starts=None, interval_check=None):
     """Native poll with optional start secants; unknown evidence has no invented penalty."""
+    if interval_check is not None and (not search['stop_on_witness'] or descriptive or starts is not None):
+        raise ValueError('Interval stop requires a non-descriptive assembly witness search')
     coupled = []
     if 'coupled_directions' in search:
         if (search['coupled_directions'] != 'start_secants_v1' or starts is None or
@@ -338,13 +343,20 @@ def poll(variables, initial, alternatives, search, maximum, evaluate, *, descrip
         selected = better(row, best)
         if selected: best = row
         if row['conforming'] and witness is None: witness = row
+        # Keep the first native witness even when it cannot stop this programme.
+        if interval_check is not None and row['conforming'] and not row.get('stop_reason'):
+            extra['mandatory_intervals'] = interval_check(row)
         trace(candidate=row['candidate'], action='select' if selected else 'retain_incumbent',
               score=row['max_violation_normalized'], status=row['status'],
               **extra,
               **(dict(alternative=alternative, variables_si=list(point), stage=stage) if seeded else {}))
         if checkpoint: checkpoint(history, best, witness, decisions)
         if row.get('stop_reason'): raise StopIteration(row['stop_reason'])
-        if row['conforming'] and search['stop_on_witness']: raise StopIteration('feasible_witness_found')
+        if row['conforming'] and search['stop_on_witness']:
+            if interval_check is None:
+                raise StopIteration('feasible_witness_found')
+            if extra['mandatory_intervals'] == 'satisfied':
+                raise StopIteration('assembly_witness_found')
         return row
 
     def coordinates(center, current, alternative):

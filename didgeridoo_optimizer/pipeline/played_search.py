@@ -16,6 +16,7 @@ import threading
 import time
 
 from ..optimization import played_search as core
+from ..optimization import played_witness
 from ..optimization.assembly_contract import native_contract
 from ..optimization.design_contract import read_request, field_info
 from .design_input import validate_design
@@ -239,6 +240,11 @@ def load_inputs(job_path):
                         'global checkpoint is witness only; global resume unsupported',
                         'coordinate poll: declared variable/catalogue/step/direction order, no seed, no clamp',
                         'fit cache: exact generated DESIGN bytes, CONFIG/DB, entire fit recipe, producing sources within this execution'])
+    if played_witness.enabled(raw):
+        manifest, source = _source(base / 'links.json')
+        played_witness.check_program(contract, plan, manifest, source)
+        inputs['assembly_links'] = source
+        plan['limits'].append('early stop requires native conformity and all mandatory assembly intervals')
     if 'starts' in raw['search']:
         plan['starts'] = admit_starts(raw, base, contract, inputs)
         plan['limits'][4] = 'coordinate poll: declared variable/step/direction order; no implicit starts or directions, no clamp'
@@ -285,7 +291,15 @@ def check_plan(plan, *, reconstruct=True):
         raise ValueError('Plan context changed')
     if plan['producer']['versions'] != report.versions(): raise ValueError('Versions changed')
     manifest = plan['producer']['loaded_sources_sha256']
-    if not set(report.NEW_SOURCES) <= manifest.keys(): raise ValueError('Incomplete producer sources')
+    required = set(report.NEW_SOURCES)
+    if played_witness.enabled(plan['job']):
+        required.update(('didgeridoo_optimizer/optimization/played_witness.py',
+                         'didgeridoo_optimizer/optimization/played_intervals.py'))
+        source = plan['inputs'].get('assembly_links')
+        if source != dict(path=str(Path(plan['job_source']['path']).parent / 'links.json'),
+                          sha256=plan['job']['metadata']['assembly_play_sha256']):
+            raise ValueError('Missing assembly interval source')
+    if not required <= manifest.keys(): raise ValueError('Incomplete producer sources')
     report.verify_sources(manifest)
     for source in plan['inputs'].values():
         path = report.safe_path(source['path'], exists=source['sha256'] is not None)
@@ -1248,7 +1262,7 @@ def execute(plan, out, budget, children, *, session=None):
         c['role']=='hard' for s in plan['scenarios'] for c in s['template']['criteria'])
     search=core.poll(plan['variables'],plan['initial'],plan['alternatives'],plan['job']['search'],
                      plan['job']['budgets']['candidates'],evaluate,descriptive=no_hard,checkpoint=save,
-                     starts=plan.get('starts'))
+                     starts=plan.get('starts'), interval_check=played_witness.interval_check(plan))
     if 'starts' in plan or batched(plan):
         verify_search(plan, search, session=session is not None)
         save(search['history'], search['best'], search['witness'], search['decisions'])
@@ -1257,7 +1271,8 @@ def execute(plan, out, budget, children, *, session=None):
     for row in search['history'][len(prefix):]:
         budget.check()
         verify_candidate(plan,out,row,native_read=False)
-    complete=search['termination'] in ('poll_exhausted','evaluation_only','descriptive_initials_only','feasible_witness_found','candidate_budget')
+    complete=search['termination'] in ('poll_exhausted','evaluation_only','descriptive_initials_only','feasible_witness_found',
+                                        'assembly_witness_found','candidate_budget')
     if any(r.get('stop_reason') or (not r['units_complete'] and
            'proved_static_violation; played_not_evaluated' not in r['errors']) for r in search['history']): complete=False
     result=dict(schema=report.SCHEMA,plan=plan,status='complete' if complete else 'partial',

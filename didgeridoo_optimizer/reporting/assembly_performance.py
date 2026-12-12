@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from ..nonlinear.passive_resonator import digest
 from ..optimization import played_search as core
+from ..optimization.played_witness import check_links as _check_links, interval_check
 from ..pipeline import played_search as workflow
 from . import played_search as native
 from .regime_reference import read_json_source
@@ -36,32 +37,8 @@ def _calculation(plan):
     return calculation
 
 
-def _check_links(contract, plan, links):
-    if type(links) is not list:
-        raise ValueError('Liste de liaisons requise')
-    projections = {p['id']: p for p in contract.projections}
-    scenarios = {s['id']: s for s in plan['scenarios']}
-    ids, sources = set(), set()
-    for link in links:
-        sid, ident = link['scenario'], link['id']
-        source = link['projection'], link['criterion']
-        if sid not in scenarios or source[0] not in projections:
-            raise ValueError('Projection ou scénario de liaison absent')
-        projection, scenario = projections[source[0]], scenarios[sid]
-        if (ident in ids or source in sources or link['configuration'] != projection['configuration']
-                or scenario['configuration'] != link['configuration']
-                or any(c['id'] == source[1] for c in projection['template'].criteria)):
-            raise ValueError('Liaison de jeu dupliquée ou mal attribuée')
-        ids.add(ident)
-        sources.add(source)
-        target = {key: link[key] for key in ('id', 'windows', 'role', 'target', 'tolerance')}
-        definitions = [c for c in scenario['template']['criteria'] if c['id'] == ident]
-        _same(definitions, [dict(target, observable='played_frequency')],
-              'La cible, les fenêtres ou le rôle de la liaison diffèrent')
-
-
-def _check_search(contract, plan, result):
-    """Replay only the declared order and selection on the stored summaries."""
+def _check_search(contract, plan, result, *, read=None):
+    """Replay the declared order, selection and optional interval stop without simulation."""
     search = result['search']
     history = search['history']
     limit = plan['job']['budgets']['candidates']
@@ -71,14 +48,24 @@ def _check_search(contract, plan, result):
     def recorded(values, alternative, index, stage):
         identity = dict(candidate=index, alternative=alternative, variables_si=values,
                         file=f'candidate-{index:03d}/candidate.json', stage=stage)
+        if index > len(history):
+            raise ValueError('Arrêt prématuré, candidat attendu absent')
         row = history[index - 1]
         _same({key: row[key] for key in identity}, identity, 'Identité du candidat incohérente')
         return dict(row)
 
+    def acquire(summary):
+        if read is None:
+            raise ValueError('Relecture obligatoire du candidat pour vérifier les intervalles')
+        row = read(summary['file'])
+        _same(native.summary(row), summary, 'Résumé du témoin différent')
+        return row
+
     descriptive = not any(c['role'] == 'hard' for c in contract.criteria) and not any(
         c['role'] == 'hard' for s in plan['scenarios'] for c in s['template']['criteria'])
     replay = core.poll(plan['variables'], plan['initial'], plan['alternatives'],
-                       plan['job']['search'], limit, recorded, descriptive=descriptive)
+                       plan['job']['search'], limit, recorded, descriptive=descriptive,
+                       interval_check=interval_check(plan, acquire=acquire))
     _same(replay, search, 'Historique, alternatives ou témoin incohérents')
     if result['conforming'] is not (replay['witness'] is not None):
         raise ValueError('Le verdict global diffère du témoin')
@@ -239,7 +226,6 @@ def _read(output, plan, links):
             or result['physical_validation'] is not False):
         raise ValueError('Clôture du calcul de jeu incohérente')
     _same(result['plan'], recorded, 'Plan de jeu modifié pendant la lecture')
-    _check_search(contract, plan, result)
 
     # Read each candidate from the exact bytes covered by the native closure.
     manifest, source = read_json_source(out / 'manifest.json')
@@ -254,6 +240,7 @@ def _read(output, plan, links):
 
     _same(read('plan.json'), recorded, 'Plan non rattaché à la clôture')
     _same(read('result.json'), result, 'Résultat non rattaché à la clôture')
+    _check_search(contract, plan, result, read=read)
     search = result['search']
     candidates = [_candidate(contract, plan, links, summary, read) for summary in search['history']]
     # Assembly searches do not have the seeded CSV check of fixed designs.
