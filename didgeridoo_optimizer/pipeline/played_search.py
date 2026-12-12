@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 import json
 import math
 import os
@@ -255,10 +256,22 @@ def load_inputs(job_path):
     return contract, plan
 
 
+@dataclass(frozen=True)
+class CheckedJob:
+    """Bind native admission to a previously checked assembly declaration."""
+    path: Path
+    inputs_sha256: str
+
+
 def preflight(job_path, output_dir=None):
     if output_dir is not None:
         out = report.safe_path(output_dir, exists=False)
         if out.exists(): raise FileExistsError('Existing output refused, including dry-run')
+    if isinstance(job_path, CheckedJob):
+        plan = load_inputs(job_path.path)[1]
+        if digest(plan['inputs']) != job_path.inputs_sha256:
+            raise ValueError('Prepared program inputs changed before launch')
+        return plan
     return load_inputs(job_path)[1]
 
 
@@ -1262,18 +1275,13 @@ def execute(plan, out, budget, children, *, session=None):
     return report.export(out,result, **kw)
 
 
-def run(job_path, output_dir, *, dry_run=False, session=False, resume=None, pause_after=None,
-        expected_inputs=None):
+def run(job_path, output_dir, *, dry_run=False, session=False, resume=None, pause_after=None):
     if type(session) is not bool: raise ValueError('session must be a boolean')
     if session or resume is not None or pause_after is not None:
-        if expected_inputs is not None:
-            raise ValueError('Session incompatible with externally checked assembly inputs')
         return run_session(job_path, output_dir, dry_run=dry_run, session=session,
                            resume=resume, pause_after=pause_after)
     started=time.monotonic()
     plan=preflight(job_path,output_dir)
-    if expected_inputs is not None and digest(plan['inputs']) != digest(expected_inputs):
-        raise ValueError('Prepared program inputs changed before launch')
     if dry_run: return dict(ok=True,status='planned',output_created=False,plan=plan)
     execution_ready()
     if threading.current_thread() is not threading.main_thread(): raise ValueError('Main-thread supervision required')

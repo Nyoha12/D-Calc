@@ -297,7 +297,8 @@ def execute(prepared, output_dir):
     plan, manifest = _checked(folder)
     _pitch_ranges(plan, manifest)
     played_search.check_plan(plan)
-    receipt = played_search.run(folder / 'job.json', dest, expected_inputs=plan['inputs'])
+    job = played_search.CheckedJob(folder / 'job.json', played_search.digest(plan['inputs']))
+    receipt = played_search.run(job, dest)
     return dict(ok=receipt['ok'], status=receipt['status'], native=receipt,
                 program_conforming=None, physical_validation=False)
 
