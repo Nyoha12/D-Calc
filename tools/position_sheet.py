@@ -313,9 +313,49 @@ def render_sheet(report):
     return text
 
 
+_OPEN_USAGE = "--program FICHIER [--summary | --text | --json]"
+
+
+class _ProgramParser(comparison._Parser):
+    def error(self, message):
+        self.exit(2, f"Réouverture : {_OPEN_USAGE}, sans autre option.\n")
+
+
+def _program_options(parser):
+    parser.add_argument("--program", action=music._Once, metavar="FICHIER",
+                        help=f"rouvrir sans ressaisie : {_OPEN_USAGE}")
+    parser.add_argument("--summary", action=music._Once, nargs=0, const=True,
+                        help="avec --program, lire les objectifs puis les réglages")
+
+
+def _reopen(argv):
+    from tools import position_program as program
+
+    # Liste fermée : même une option de conception à sa valeur par défaut est exclue.
+    parser = _ProgramParser(prog="python -m tools.position_sheet", allow_abbrev=False)
+    _program_options(parser)
+    modes = parser.add_mutually_exclusive_group()
+    for mode in ("text", "json"):
+        modes.add_argument("--" + mode, dest="mode", action=music._Once, nargs=0, const=mode)
+    args = parser.parse_args(argv)
+    if args.summary and args.mode is not None:
+        parser.error("une seule vue")
+    report = program.open_program(args.program)
+    if args.summary:
+        return program.render_summary(report)
+    if args.mode == "json":
+        return evidence["encode"](report).decode("ascii")
+    return program.render_program(report)
+
+
 def main(argv=None):
+    from tools import position_program as program
+
+    argv = sys.argv[1:] if argv is None else list(argv)
+    opening = any(a == "--program" or str(a).startswith("--program=") for a in argv)
     parser = search._parser("python -m tools.position_sheet",
                             "Lire les réglages, observations et marges de chaque instrument.")
+    parser.epilog = "Pour rouvrir : python -m tools.position_sheet " + _OPEN_USAGE
     parser.add_argument("--prefer", action="append", nargs=3, metavar=("RANG", "SLOT", "EXIGENCE"),
                         help="justesse d'une fréquence jouée ou d'un rapport local ; rang 0 à 1000")
     parser.add_argument("--prefer-interval", action="append", nargs=2, metavar=("RANG", "ID"),
@@ -329,32 +369,46 @@ def main(argv=None):
                         help="retenir les liens --bind dans un nouveau fichier local")
     parser.add_argument("--marks", action=music._Once, metavar="FICHIER",
                         help="rouvrir les liens d’atelier, sans --bind ni --save-marks")
-    args = parser.parse_args(argv)
+    _program_options(parser)
+    parser.add_argument("--save-program", action=music._Once, metavar="FICHIER",
+                        help="enregistrer le programme complet dans un nouveau fichier local")
     try:
+        if opening:
+            print(_reopen(argv))
+            return 0
+        args = parser.parse_args(argv)
+        if args.summary or (args.save_marks is not None and args.save_program is not None):
+            parser.error("--summary requiert --program ; une seule sauvegarde à la fois")
         local = [(priorities._rank(rank), slot, key) for rank, slot, key in args.prefer or ()]
         links = [(priorities._rank(rank), key) for rank, key in args.prefer_interval or ()]
-        request, anchors = comparison._load(args.request), comparison._load(args.anchors)
         options = dict(slots=args.slot, targets=args.target or (), locks=args.lock or (),
                        intervals=args.interval or (), reuse_sources=args.reuse_sources,
                        a4_hz=args.a4_hz, budget=search._DEFAULT if args.budget is None else args.budget,
                        preferences=local, interval_preferences=links)
-        if args.workshop or args.bind or args.marks is not None or args.save_marks is not None:
-            from tools import position_marks
-            try:
-                result = position_marks.build_workshop(request, anchors, bindings=args.bind or (),
-                                                       marks=args.marks, save_marks=args.save_marks, **options)
-            except position_marks.MarksError as error:
-                print(f"Repères refusés : {error}.", file=sys.stderr)
-                return 2
-            render = position_marks.render_workshop
+        workshop = bool(args.workshop or args.bind or args.marks is not None or args.save_marks is not None)
+        if args.save_program is not None:
+            result = program.save_program(args.save_program, args.request, args.anchors, workshop=workshop,
+                                          bindings=args.bind or (), marks=args.marks, **options)
         else:
-            result = build_sheet(request, anchors, **options)
-            render = render_sheet
-        output = evidence["encode"](result).decode("ascii") if args.mode == "json" else render(result)
+            request, anchors = comparison._load(args.request), comparison._load(args.anchors)
+            if workshop:
+                result = program.atelier.build_workshop(request, anchors, bindings=args.bind or (),
+                                                        marks=args.marks, save_marks=args.save_marks, **options)
+            else:
+                result = build_sheet(request, anchors, **options)
+        output = (evidence["encode"](result).decode("ascii") if args.mode == "json"
+                  else program.render_program(result))
         print(output)
         return 0
+    except program.ProgramError as error:
+        print(f"Programme refusé : {error}.", file=sys.stderr)
+        return 2
+    except program.atelier.MarksError as error:
+        print(f"Repères refusés : {error}.", file=sys.stderr)
+        return 2
     except EvidenceError as error:
-        print(f"Lecture refusée : {error}.", file=sys.stderr)
+        remedy = " Reprendre les preuves et ancrages d’origine." if opening else ""
+        print(f"Lecture refusée : {error}.{remedy}", file=sys.stderr)
         return 3
     except comparison._ERRORS:
         print("Fiche refusée : vérifier la demande, le plan, les priorités et les quotas.", file=sys.stderr)

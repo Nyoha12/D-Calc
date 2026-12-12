@@ -13,6 +13,9 @@ La cote **q** désigne la longueur du tube extérieur non recouverte par
 l’intérieur. Ce n’est ni le recouvrement ni une course depuis la butée.
 Les longueurs de stock ne s’ajoutent pas à la longueur déployée.
 
+Pour retenir aussi les rôles, cibles et verrous puis tout rouvrir en une
+commande : [enregistrer le programme](POSITION_PROGRAM_01.md).
+
 ## Premier essai autonome
 
 Depuis la racine du dépôt, avec le Python du projet, exécuter ce bloc.
