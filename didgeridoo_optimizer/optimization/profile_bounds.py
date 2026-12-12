@@ -49,6 +49,8 @@ class ProfileBounds:
     """Precompute attainable counts and diameter grid intervals, not a Cartesian grid."""
 
     def __init__(self, config: Mapping[str, Any]):
+        if "waist_profile" in config:
+            raise ValueError("place waist_profile under geometry_constraints")
         geometry = _section(config, "geometry_constraints")
         body = _section(geometry, "body_segments")
         diameter = _section(geometry, "diameter_cm")
@@ -122,6 +124,13 @@ class ProfileBounds:
                 self.layouts.append((n, bell))
         if not self.layouts:
             raise ValueError("geometry_constraints.total_length_cm: no feasible body_segments / bell lengths")
+
+        self.waist = None
+        if "waist_profile" in geometry:
+            from .waist_profile import WaistProfile
+
+            self.waist = WaistProfile(geometry["waist_profile"], self)
+            self.layouts = [self.waist.layout]
 
     @staticmethod
     def _endpoint(n, local, extra, threshold):

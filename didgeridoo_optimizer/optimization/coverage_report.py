@@ -17,6 +17,25 @@ def search_plan(config: Mapping[str, Any]) -> dict[str, Any]:
     from .runtime_estimator import linear_plan
 
     plan = dict(linear_plan(config), diversify_profiles=diversify_profiles(config))
+    geometry = config.get("geometry_constraints", {})
+    if "waist_profile" in geometry:
+        from .profile_bounds import ProfileBounds
+
+        raw = geometry["waist_profile"]
+        waist = ProfileBounds(config).waist
+        bell = raw.get("bell", {})
+        locked, ranges = {}, {}
+        for key, (lo, hi) in waist.ranges.items():
+            if key.startswith("bell_"):
+                key = "bell." + key[5:]
+            elif key in ("power", "flare_parameter"):
+                key = "bell." + key
+            if lo == hi:
+                locked[key] = lo
+            else:
+                ranges[key] = [lo, hi]
+        plan["waist_profile"] = dict(body_segments=waist.layout[0], bell_kind=bell.get("kind"),
+                                     locked=locked, ranges=ranges)
     mode = (config.get("optimization") or {}).get("search_mode", "classic")
     if mode == "classic":
         return plan
