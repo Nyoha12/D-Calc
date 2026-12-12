@@ -11,7 +11,7 @@ import yaml
 
 from didgeridoo_optimizer.geometry.assemblies import Assembly
 from didgeridoo_optimizer.geometry.shared_profile import shared_profile
-from didgeridoo_optimizer.optimization.design_contract import identifier, obj, read_request
+from didgeridoo_optimizer.optimization.design_contract import identifier, number, obj, read_request, target_quantity
 from didgeridoo_optimizer.pipeline.assembly_path import load_inputs
 from didgeridoo_optimizer.pipeline.design_input import validate_design
 
@@ -74,6 +74,7 @@ def _projections(request, toots):
             obj(toot, keys, "toot", keys)
             if toot["role"] not in ("observe", "hard"):
                 raise ValueError("Le rôle du toot doit être observe ou hard")
+            number(target_quantity(toot["target"], "frequency"), "toot.target", positive=True)
             # No reduction to a passive mode, and no inferred frequency ratio.
             criteria.append(dict(id="toot_" + identifier(toot["id"], "toot.id"),
                                  observable="played_frequency", level="played", scope={},

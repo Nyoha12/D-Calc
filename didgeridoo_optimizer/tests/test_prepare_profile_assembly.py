@@ -245,6 +245,15 @@ def test_bad_finite_choices_are_never_clamped_or_truncated(result, tmp_path, spe
     assert not (tmp_path / "out").exists()
 
 
+@pytest.mark.parametrize("frequency", [0, -10])
+def test_played_frequency_must_be_positive_even_when_unsupported(result, tmp_path, frequency):
+    toots = example(TOOTS)
+    toots["long_large"][0]["target"]["value"] = frequency
+    with pytest.raises(ValueError, match="toot.target"):
+        prepare(result, KIT, CONFIG, REQUEST, tmp_path / "out", save(tmp_path / "notes.json", toots))
+    assert not (tmp_path / "out").exists()
+
+
 def test_cli_refuses_existing_destination(result, tmp_path):
     output = tmp_path / "kit files"
     args = [sys.executable, "-B", "-m", "tools.prepare_profile_assembly",

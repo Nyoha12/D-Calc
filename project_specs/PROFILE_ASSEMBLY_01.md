@@ -27,6 +27,11 @@ python -B -m tools.assembly_path --config "$CONFIG" --assembly results/corps/ass
 python -B -m tools.assembly_path --config "$CONFIG" --assembly results/corps/assembly.json --request results/corps/request.json --output-dir results/montages
 ```
 
+La commande importe un corps continu composé de cônes et de cylindres,
+avec un pavillon terminal facultatif. Un conduit avec marches ou embouchure
+explicite ne peut pas être importé par cette commande. Le lecteur limite à
+2 Mio chaque fichier de résultat, de gabarit, de demande et de toots.
+
 La préparation produit un assemblage natif, une demande multiposition et
 `preparation.json`. Ce dernier décrit les sources, le corps importé, le
 pavillon retiré, les montages initiaux, les libertés et les critères indisponibles.
