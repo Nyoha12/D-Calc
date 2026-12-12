@@ -120,6 +120,9 @@ def _match(folder, files):
 def _preflight(folder, files):
     _match(folder, files)
     plan = played_search.preflight(folder / 'job.json')
+    # The native export must also be representable when static screening
+    # leaves every played quantity unobserved (including unsupported ones).
+    played_search._unplayed(plan)
     if plan['unsupported']:
         raise ValueError('Programme non pris en charge ' + ', '.join(plan['unsupported']))
     _match(folder, files)
@@ -145,7 +148,9 @@ def _pitch_ranges(plan, manifest):
         for window in template['windows']:
             ranges[sid, window['id']] = tuple(template['observation']['band_hz'])
         for c in template['criteria']:
-            if c['observable'] == 'played_frequency' and c['role'] == 'hard':
+            if c['role'] != 'hard':
+                continue
+            if c['observable'] == 'played_frequency':
                 for wid in c['windows']:
                     key = sid, wid
                     low, high = _pitch_range(c, ranges[key])
@@ -153,13 +158,19 @@ def _pitch_ranges(plan, manifest):
                         raise ValueError(f"{sid}/{wid} • hauteurs obligatoires incompatibles")
                     ranges[key] = low, high
 
-    for item in manifest['intervals']:
-        if item['role'] == 'hard':
-            sid = item['scenario']
-            target = target_quantity(item['target'], 'scalar')
-            tol = quantity(item['tolerance'], 'scalar')[0]
-            relations.append((item['id'], (sid, item['denominator']), (sid, item['numerator']),
-                              max(0., target - tol), target + tol))
+            if c['observable'] == 'frequency_ratio':
+                # Include ratios authored directly in the template as well as
+                # compiled intervals. REGISTER-TARGET uses second / first.
+                lo = quantity(c['minimum'], 'scalar')[0] if 'minimum' in c else 0.
+                hi = quantity(c['maximum'], 'scalar')[0] if 'maximum' in c else math.inf
+                if 'target' in c:
+                    target = target_quantity(c['target'], 'scalar')
+                    tol = math.nextafter(quantity(c['tolerance'], 'scalar')[0], math.inf)
+                    lo, hi = max(lo, target - tol), min(hi, target + tol)
+                if hi <= 0 or lo > hi:
+                    raise ValueError(f"{c['id']} • intervalle incompatible avec une fréquence positive")
+                a, b = c['windows']
+                relations.append((c['id'], (sid, a), (sid, b), lo, hi))
     for item in manifest['comparisons']:
         if item['role'] == 'hard':
             target = item['ratio'][0] / item['ratio'][1]
@@ -171,10 +182,11 @@ def _pitch_ranges(plan, manifest):
             relations.append((item['id'], endpoint(item['from']), endpoint(item['to']),
                               target / scale, target * scale))
 
-    # At most 8 scenarios times 16 windows. Propagate in both directions
-    # to detect indirect conflicts too, without relying on convergence.
+    # Multiplicative form of Bellman-Ford. Without a contradictory
+    # cycle every tight bound comes from a simple path (at most N-1 edges).
+    # All bounds are positive and finite thanks to the observation bands.
     for _ in range(len(ranges)):
-        previous = ranges.copy()
+        changed = None
         for name, a, b, low, high in relations:
             low = max(0., math.nextafter(low, -math.inf))
             high = math.nextafter(high, math.inf)
@@ -184,11 +196,16 @@ def _pitch_ranges(plan, manifest):
                          min(right, math.nextafter(top / low, math.inf)) if low else right)
             ranges[b] = (max(bottom, math.nextafter(left * low, -math.inf)),
                          min(top, math.nextafter(right * high, math.inf)))
+            if ranges[a] != (left, right) or ranges[b] != (bottom, top):
+                changed = name
             if any(ranges[k][0] > ranges[k][1] for k in (a, b)):
                 raise ValueError(f"{name} • intervalle incompatible avec les hauteurs ou rapports "
                                  f"obligatoires de {a[0]}/{a[1]} et {b[0]}/{b[1]}")
-        if previous == ranges:
+        if changed is None:
             break
+    else:
+        if ranges:
+            raise ValueError(f"{changed} • cycle d’intervalles obligatoires incompatible")
     return [dict(scenario=sid, window=wid, minimum_hz=lo, maximum_hz=hi)
             for (sid, wid), (lo, hi) in ranges.items()]
 
@@ -205,6 +222,8 @@ def _unavailable(plan):
             reason = None
             if c['observable'] in register_target.UNSUPPORTED:
                 reason = 'unsupported_obligation'
+            elif c['observable'] == 'state_recurrence' and template['observation']['phase'] is None:
+                reason = 'phase_unavailable'
             elif c['observable'] in ('played_frequency', 'frequency_ratio') and short.intersection(c['windows']):
                 reason = 'insufficient_window'
             if reason:
@@ -278,7 +297,7 @@ def execute(prepared, output_dir):
     plan, manifest = _checked(folder)
     _pitch_ranges(plan, manifest)
     played_search.check_plan(plan)
-    receipt = played_search.run(folder / 'job.json', dest)
+    receipt = played_search.run(folder / 'job.json', dest, expected_inputs=plan['inputs'])
     return dict(ok=receipt['ok'], status=receipt['status'], native=receipt,
                 program_conforming=None, physical_validation=False)
 

@@ -59,6 +59,21 @@ def test_sources_are_byte_pinned(prepared, name):
         flow.check(prepared)
 
 
+def test_refuse_changed_inputs_between_preparation_check_and_execution(prepared, monkeypatch):
+    folder = prepared.parent / 'refused'
+    native = flow.played_search.run
+
+    def change(job_path, *args, **kwargs):
+        path = prepared / 'scenario_1.json'
+        path.write_bytes(path.read_bytes() + b'\n')
+        return native(job_path, *args, **kwargs)
+
+    monkeypatch.setattr(flow.played_search, 'run', change)
+    with pytest.raises(ValueError, match='inputs changed'):
+        flow.execute(prepared, folder)
+    assert not folder.exists()
+
+
 def test_refuse_symlinked_template_or_extra_file(prepared):
     extra = save(prepared / 'extra.json', {})
     with pytest.raises(ValueError):

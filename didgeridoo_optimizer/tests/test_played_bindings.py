@@ -316,6 +316,18 @@ def test_closed_hard_pitch_intersections_exactly_touching_and_disjoint(data, old
     assert compile_bindings(*data)["scenarios"][0]["template"]["criteria"][0]["role"] == "observe"
 
 
+def test_interval_rounding_cannot_reject_a_native_inclusive_residual(data):
+    high = 49.999999999999986
+    data[0]['projections'][0]['request']['criteria'][-1].update(
+        target=dict(value=400, unit='Hz'), tolerance=dict(value=350, unit='Hz'))
+    template = data[1][0]['template']
+    template['criteria'][0] = dict(id='cap', role='hard', observable='played_frequency',
+                                   windows=['early'], maximum=dict(value=high, unit='Hz'))
+    compiled = compile_bindings(*data)['scenarios'][0]['template']
+    checked = rt.evaluate_criteria(compiled, {'early': dict(frequency_hz=high)})
+    assert [r['status'] for r in checked['criteria'] if r['id'] in ('cap', 'one')] == ['pass', 'pass']
+
+
 def test_other_windows_observables_and_very_large_cents_are_not_proof_of_a_conflict(data):
     template = data[1][0]["template"]
     template["criteria"][0].update(target=dict(value=200, unit="Hz"), windows=["late"])

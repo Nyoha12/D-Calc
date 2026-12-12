@@ -98,6 +98,9 @@ def _pitch_range(criterion, band):
                 return lo, hi  # inconclusive, keep any explicit bounds
             left, right = target / scale, target * scale
         else:
+            # Subtraction in the native residual can round to the tolerance
+            # even if an endpoint is several ULPs away after cancellation.
+            tol = math.nextafter(tol, math.inf)
             left, right = target - tol, target + tol
         lo = max(lo, math.nextafter(left, -math.inf))
         hi = min(hi, math.nextafter(right, math.inf))

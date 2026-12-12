@@ -378,6 +378,11 @@ def verify_static_detail(detail,contract,design,kind):
     acoustic=any(c['observable'] in ('resonance_frequency','resonance_ratio') and not c['unsupported_reason'] for c in contract.criteria)
     spectra=record['spectra'];selected={};estimates={}
     complete=not acoustic
+    if kind == 'assembly' and acoustic:
+        if digest(detail['peaks']) != digest(spectra[0]['peaks'] if spectra else []):
+            raise ValueError('Static initial peaks changed')
+        if len(detail['refinement_levels']) != max(0, len(spectra)-1):
+            raise ValueError('Static acquisition/refinement mismatch')
     if acoustic and len(spectra)==3:
         expected=[(contract.spectrum['step_hz'],contract.spectrum['h_cm'],False),
                   (contract.spectrum['final_step_hz'],contract.spectrum['h_cm'],False),
@@ -416,8 +421,13 @@ def verify_static_detail(detail,contract,design,kind):
                     row.update(status='out_of_domain',reason='radiation Silva: domaine déclaré dépasse |ka|=2')
     if len(native)!=len(detail['criteria']): raise ValueError('Static criterion inventory')
     for expected,actual in zip(native,detail['criteria']):
-        if (complete or expected['observable']=='geometry') and expected!=actual: raise ValueError('Static criterion arithmetic changed')
-        if not complete and expected['observable']!='geometry' and actual['status'] in ('satisfied','violated'):
+        if complete or expected['observable'] == 'geometry' or expected['status'] == 'unsupported':
+            if digest(expected) != digest(actual):
+                raise ValueError('Static criterion arithmetic changed')
+        elif (actual['status'] != expected['status'] or actual['value_si'] is not None
+              or digest(dict(actual, reason=expected['reason'])) != digest(expected)):
+            # An interrupted acquisition may carry its own solver error, but
+            # cannot supply a value, a margin or a played 'pass' as evidence.
             raise ValueError('Static acoustic result without complete acquisition')
 
 
@@ -1252,13 +1262,18 @@ def execute(plan, out, budget, children, *, session=None):
     return report.export(out,result, **kw)
 
 
-def run(job_path, output_dir, *, dry_run=False, session=False, resume=None, pause_after=None):
+def run(job_path, output_dir, *, dry_run=False, session=False, resume=None, pause_after=None,
+        expected_inputs=None):
     if type(session) is not bool: raise ValueError('session must be a boolean')
     if session or resume is not None or pause_after is not None:
+        if expected_inputs is not None:
+            raise ValueError('Session incompatible with externally checked assembly inputs')
         return run_session(job_path, output_dir, dry_run=dry_run, session=session,
                            resume=resume, pause_after=pause_after)
     started=time.monotonic()
     plan=preflight(job_path,output_dir)
+    if expected_inputs is not None and digest(plan['inputs']) != digest(expected_inputs):
+        raise ValueError('Prepared program inputs changed before launch')
     if dry_run: return dict(ok=True,status='planned',output_created=False,plan=plan)
     execution_ready()
     if threading.current_thread() is not threading.main_thread(): raise ValueError('Main-thread supervision required')

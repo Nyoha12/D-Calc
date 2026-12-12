@@ -228,6 +228,17 @@ def test_rehashed_falsification_rejected(tmp_path, solved, filename, change):
         select_assembly(*paths, result_dir=out)
 
 
+def test_matching_receipt_and_result_cannot_promote_unsupported_toot(tmp_path, solved):
+    paths, original = solved
+    out = shutil.copytree(original, tmp_path / 'copy')
+    for name in ('result.json', 'execution.json'):
+        _rewrite(out / name, lambda item: item.update(status='conforming', request_fully_covered=True))
+    _rehash(out, 'result.json')
+    assert report.read_execution(out)['ok']
+    with pytest.raises(ValueError, match='couverture et statut'):
+        select_assembly(*paths, result_dir=out)
+
+
 def test_unconfirmed_execution_rejected(tmp_path, solved):
     paths, original = solved
     missing = shutil.ignore_patterns('execution.completed.json')
@@ -236,11 +247,14 @@ def test_unconfirmed_execution_rejected(tmp_path, solved):
         select_assembly(*paths, result_dir=out)
 
 
-def test_removing_completion_protocol_does_not_authorize_an_existing_terminal_marker(tmp_path, solved):
+@pytest.mark.parametrize('drop_marker', [False, True])
+def test_removing_completion_protocol_never_authorizes_selection(tmp_path, solved, drop_marker):
     paths, original = solved
     out = shutil.copytree(original, tmp_path / 'copy')
     _rewrite(out / 'execution.json', lambda e: e.pop('completion_protocol'))
     _refresh_closure(out)
+    if drop_marker:
+        (out / 'execution.completed.json').unlink()
     assert report.read_execution(out)['completion_assurance'] == 'legacy_closure'
     with pytest.raises(ValueError, match='historique'):
         select_assembly(*paths, result_dir=out)

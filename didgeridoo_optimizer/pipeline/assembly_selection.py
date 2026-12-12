@@ -69,6 +69,19 @@ def _check_history(result, contract):
               'upper_si', 'tolerance_si', 'tolerance_dimension')
     _same([[c[k] for k in fields] for c in best['criteria']],
           [[c[k] for k in fields] for c in contract.criteria], 'critères')
+    hard = [c for c in best['criteria'] if c['role'] == 'hard']
+    resolved = [c['status'] in ('satisfied', 'violated') for c in best['criteria']]
+    sampled = all(c['status'] == 'satisfied' for c in hard) and any(resolved)
+    discrete = contract.coverage['kind'] == 'discrete'
+    conforming = sampled and discrete
+    covered = conforming and all(resolved)
+    violated = any(c['status'] == 'violated' for c in hard)
+    status = ('conforming' if covered else 'hard_conforming_partial_coverage' if conforming
+              else 'violated' if violated else 'not_fully_covered')
+    expected = dict(status=status, sampled_hard_conforming=sampled,
+                    request_fully_covered=covered, hard_conforming=conforming)
+    _same(best['search_feasible'], sampled, 'admissibilité du témoin')
+    _same({k: result[k] for k in expected}, expected, 'couverture et statut statiques')
     return best
 
 
@@ -77,9 +90,10 @@ def _select_verified(out, contract, plan):
     if not bundle['ok']:
         raise ValueError('Exécution assembly_path non confirmée')
     result, execution = bundle['result'], bundle['execution']
-    if (execution['completion_assurance'] == 'legacy_closure'
-            and safe_path(out / 'execution.completed.json', exists=False).exists()):
-        raise ValueError('Reçu historique incompatible avec le marqueur de clôture')
+    # The required assembly producer sources always write a terminal marker.
+    # The separate historical reader may accept a weaker closure for inspection.
+    if execution['completion_assurance'] != 'terminal_commit':
+        raise ValueError('Reçu historique sans preuve de clôture terminale')
     manifest, source = read_json_source(out / 'manifest.json')
     _same(source['sha256'], execution['manifest_sha256'], 'manifeste')
     if not {'assembly.json', 'pieces.csv', 'positions.csv', 'criteria.csv'} <= manifest.keys():

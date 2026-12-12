@@ -72,6 +72,18 @@ def test_one_frozen_candidate_closed_and_read_without_inventing_a_toot(tmp_path)
     assert invoke('check', '--prepared', folder, code=2)['status'] == 'refused'
 
 
+def test_copied_cli_cannot_claim_project_provenance(tmp_path):
+    cli = PLANS.parents[2] / 'tools/assembly_play.py'
+    other = tmp_path / 'moved.py'
+    other.write_bytes(cli.read_bytes())
+    # Import the real package while executing a foreign copy of the entry point.
+    script = "import runpy,sys; runpy.run_path(sys.argv.pop(1), run_name='__main__')"
+    run = subprocess.run([sys.executable, '-B', '-c', script, str(other), 'prepare',
+                          *map(str, fixed_job(tmp_path)), '--dry-run'],
+                         cwd=PLANS.parents[2], capture_output=True, text=True, timeout=30)
+    assert run.returncode == 2 and 'copié' in json.loads(run.stdout)['error']
+
+
 def test_cli_no_side_effect_on_invalid_source_or_mode(tmp_path):
     args = fixed_job(tmp_path)
     out = tmp_path / 'untouched'

@@ -78,7 +78,8 @@ python -B -m tools.assembly_play prepare --config "$CONFIG" --assembly "$A" \
 ```
 
 Un résultat passif `not_fully_covered` peut fournir une géométrie finale vérifiée.
-La sélection exige un historique complet et un témoin géométrique reconstituable.
+La sélection exige une clôture terminale, un historique complet et un témoin
+géométrique reconstituable.
 Elle ne certifie pas la conformité musicale. Chaque essai vérifie de nouveau
 les critères statiques. L’échec établi d’une obligation statique évite les
 trajectoires et conserve les hauteurs comme non évaluées.
@@ -149,7 +150,9 @@ avec une liste vide pour chaque relation inutilisée.
 
 Deux hauteurs déléguées au même montage ne peuvent réutiliser des échantillons
 sous la même histoire de contrôle, même avec des noms différents. La préparation
-détecte aussi des incompatibilités entre plages de hauteur et rapports obligatoires.
+détecte aussi des incompatibilités entre plages de hauteur et rapports obligatoires,
+y compris les rapports du gabarit et les cycles qui imposeraient à une hauteur
+d’être supérieure à elle-même.
 `necessary_ranges` fournit des bornes nécessaires par fenêtre après propagation.
 Ces bornes ne prédisent aucune fréquence. Une contrainte de jeu non calculable
 reste visible dans `unavailable` lorsque sa limite est connue avant l’essai.

@@ -2,10 +2,16 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import signal
 import sys
+from pathlib import Path
+
+
+ENTRY = Path(__file__).resolve()
+ENTRY_SHA = hashlib.sha256(ENTRY.read_bytes()).hexdigest()
 
 
 def main(argv=None):
@@ -35,6 +41,9 @@ def main(argv=None):
                 os.environ[name] = '1'
         from didgeridoo_optimizer.pipeline import assembly_play
 
+        if (ENTRY != assembly_play.played_search.ROOT / 'tools/assembly_play.py'
+                or hashlib.sha256(ENTRY.read_bytes()).hexdigest() != ENTRY_SHA):
+            raise ValueError('Point d’entrée copié ou modifié')
         if operation == 'prepare':
             result = assembly_play.prepare(**args)
         elif operation == 'check':

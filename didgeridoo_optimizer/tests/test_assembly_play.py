@@ -1,4 +1,5 @@
 """Cross the native profile, assembly and played contracts, keeping provenance explicit."""
+from copy import deepcopy
 import json
 
 import numpy as np
@@ -202,6 +203,54 @@ def test_inclusive_bounds_shared_frequency_no_epsilon(kit, tmp_path):
         flow.prepare(*kit, tmp_path / 'p.json', dry_run=True)
 
 
+def test_closed_cycle_of_mandatory_ratios_without_strict_absolute_pitches(kit, tmp_path):
+    request = read(kit[2])
+    for p in request['projections']:
+        for c in p['request']['criteria']:
+            if c['observable'] == 'played_frequency':
+                c['role'] = 'observe'
+    save(kit[2], request)
+    spec = modified_program(tmp_path)
+    relation, = spec['comparisons']
+    relation.update(ratio=[1001, 1000], tolerance_cents=0)
+    reverse = dict(relation, id='return_trip')
+    reverse['from'], reverse['to'] = relation['to'], relation['from']
+    spec['comparisons'].append(reverse)
+    with pytest.raises(ValueError, match='cycle'):
+        flow.prepare(*kit, save(tmp_path / 'p.json', spec), dry_run=True)
+    reverse['ratio'] = [1000, 1001]
+    assert flow.prepare(*kit, save(tmp_path / 'p.json', spec), dry_run=True)['ok']
+
+
+@pytest.mark.parametrize('bound', [dict(minimum=dict(value=1.5, unit='1')),
+                                   dict(maximum=dict(value=.9, unit='1')),
+                                   dict(target=dict(value=2, unit='1'), tolerance=dict(value=.1, unit='1'))])
+def test_native_template_ratio_can_conflict_with_native_pitches(tmp_path, bound):
+    spec = read_request(PLANS / 'fixed.yaml')[0]
+    spec['scenarios'][0]['template'] = 'test.json'
+    template = read_request(FIXED / 'experiment.yaml')[0]
+    template['criteria'].append(dict(id='ratio', observable='frequency_ratio',
+                                     role='hard', windows=['early', 'late'], **bound))
+    save(tmp_path / 'test.json', template)
+    dest = tmp_path / 'rejected'
+    with pytest.raises(ValueError, match='intervalle incompatible'):
+        flow.prepare(FIXED / 'config.yaml', FIXED / 'assembly.yaml', FIXED / 'assembly_request.yaml',
+                     save(tmp_path / 'p.json', spec), output_dir=dest)
+    assert not dest.exists()
+
+
+def test_refuse_unexportable_observation_before_creating_job(kit, tmp_path):
+    spec = modified_program(tmp_path)
+    control = read(tmp_path / 'control.json')
+    control['criteria'].append(dict(id='unknown', role='observe', windows=['early'],
+                                     observable='physiological_accessibility',
+                                     target=dict(value=100, unit='Hz'), tolerance=dict(value=1, unit='Hz')))
+    save(tmp_path / 'control.json', control)
+    with pytest.raises(ValueError):
+        flow.prepare(*kit, save(tmp_path / 'p.json', spec), output_dir=tmp_path / 'blocked')
+    assert not (tmp_path / 'blocked').exists()
+
+
 def test_unavailable_access_and_regime_visible_before_computation(kit, tmp_path):
     request = read(kit[2])
     criteria = request['projections'][0]['request']['criteria']
@@ -253,6 +302,17 @@ def test_assembly_play_saved_backend_also_pins_native_passive_evidence(kit, tmp_
         design = items[projection['configuration']]['design']
         native = played_search.native_contract(projection['request'], dict(contract.context, design=design))
         played_search.verify_static_detail(record, native, design, 'assembly')
+        tampered = deepcopy(record)
+        tampered['peaks'] = []
+        with pytest.raises(ValueError, match='initial peaks'):
+            played_search.verify_static_detail(tampered, native, design, 'assembly')
+        interrupted = deepcopy(record)
+        interrupted['refinement_levels'].pop()
+        interrupted['geometry_state_acquisition']['spectra'].pop()
+        for status in ('pass', 'satisfied', 'unresolved'):
+            interrupted['criteria'][0]['status'] = status
+            with pytest.raises(ValueError, match='without complete acquisition'):
+                played_search.verify_static_detail(interrupted, native, design, 'assembly')
         record['criteria'][0]['value_si'] += .125
         with pytest.raises(ValueError, match='criterion arithmetic'):
             played_search.verify_static_detail(record, native, design, 'assembly')
