@@ -5,17 +5,7 @@ from typing import Any, Mapping, Sequence
 
 from .objectives import active_objective_weights, admissible_candidates
 from .pareto import ParetoOptimizer
-
-
-def candidate_identity(candidate: Mapping[str, Any]) -> tuple[str, str]:
-    """Use the same identity for deduplication and progressive replacements."""
-    genome = dict(candidate.get("genome") or {})
-    result = dict(candidate.get("result", candidate) or {})
-    design = result.get("design")
-    metadata = design.get("metadata") if isinstance(design, Mapping) else getattr(design, "metadata", None)
-    topology = genome.get("topology", (metadata or {}).get("topology", "candidate"))
-    identifier = genome.get("id", result.get("design_id", candidate.get("design_id", "candidate")))
-    return str(identifier), str(topology)
+from .profile_identity import candidate_identity, profile_quota
 
 
 class FinalSelector:
@@ -51,9 +41,10 @@ class FinalSelector:
                 key=self._weighted_sum_score,
                 reverse=True,
             )
-            return (ranked_front + ranked_rest)[: max(0, int(n))]
+            return profile_quota(ranked_front + ranked_rest, n, cfg)
 
-        return sorted(normalized_candidates, key=key_fn, reverse=True)[: max(0, int(n))]
+        ranked = sorted(normalized_candidates, key=key_fn, reverse=True)
+        return profile_quota(ranked, n, cfg)
 
     def _coerce_candidate(self, candidate: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
         objectives_cfg = dict(config.get("objectives", {}) or {})
@@ -139,13 +130,13 @@ class FinalSelector:
         return [float(normalized.get(name, 0.0)) for name in objective_names]
 
     def _deduplicate(self, candidates: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-        best_by_id: dict[tuple[str, str], dict[str, Any]] = {}
+        best_by_profile: dict[tuple[Any, ...], dict[str, Any]] = {}
         for candidate in candidates:
             key = candidate_identity(candidate)
-            current = best_by_id.get(key)
+            current = best_by_profile.get(key)
             if current is None or float(candidate.get("aggregate_score", 0.0)) > float(current.get("aggregate_score", 0.0)):
-                best_by_id[key] = dict(candidate)
-        return list(best_by_id.values())
+                best_by_profile[key] = dict(candidate)
+        return list(best_by_profile.values())
 
     def _clip01(self, value: float) -> float:
         if math.isnan(value):

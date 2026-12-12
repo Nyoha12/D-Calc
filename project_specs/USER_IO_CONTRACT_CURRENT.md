@@ -111,6 +111,73 @@ options are described in section 8 and [PRODUCT_MODEL_SPEC_CURRENT](PRODUCT_MODE
 
 The minimal `dcalc.optimizer.config.v1` compatibility policy is documented below. Broader compatibility for the full template remains open.
 
+### Profiles, evaluation limits and optional variety (classic search)
+
+For example, merge these fields into the corresponding sections of
+[CONFIG_STARTER_EXAMPLE.yaml](CONFIG_STARTER_EXAMPLE.yaml), keeping its other
+settings. This searches **without** a bell and allows a variable internal
+constriction; it does not prescribe one or assume any played note.
+
+```yaml
+geometry_constraints:
+  body_segments: {min_count: 2, max_count: 6, min_length_cm: 10, max_length_cm: 120}
+  diameter_cm: {min: 1, max: 8, step: 0.1}
+topology:
+  allow_bell: false
+optimization:
+  random_initial_population: 10
+  generations: 3
+  linear_budget: 24
+  keep_top_n_linear: 8
+  top_n_for_robustness: 4
+  final_output_count: 3
+  diversify_profiles: true
+```
+
+- **Before launch**: `--dry-run` returns `search_plan` with `population` 10,
+  `generations` 3, `linear_evaluations` 24, `retained_linear` 8 and
+  `diversify_profiles` true in this example. The last two counts are ceilings:
+  the smaller of population × generations and a positive linear budget, then
+  at most the retention quota. The defaults are 200 × 1, no extra cap for
+  missing/zero/null budget and no further cut for missing retention quota.
+  Use integers; a negative linear budget is rejected. This count excludes
+  benchmark samples and later stages. It is not a time estimate. Invalid
+  search bounds, budget or variety settings are reported before output
+  creation; a failed dry-run has a null plan. Material IDs are checked at
+  construction time in a real search, not by the dry-run.
+- **Shape**: generation and variation use the configured segment counts
+  (default 1–12), local and total lengths and diameter grid. The example's
+  0.1 cm step means 1 mm in diameter, not physical accuracy. Use a cylinder
+  for a uniform section and a cone for contraction or expansion. Multisegment
+  designs need not have a bell just because one is allowed. A bell counts
+  toward total length and the material limit, not the body count. Decoding
+  does not draw a new shape. A seed does not reproduce older generator versions.
+- **Identity**: ranking uses the evaluated construction, not the solver mesh,
+  ID or rounded endpoint and resonance bins. Exact duplicates share one slot.
+  The ordered segment types, lengths, inlet/outlet diameters, materials and
+  profile parameters distinguish variants. A failed refinement retires its
+  profile. Without a design, matching falls back to ID and topology; a failure
+  with only an ID can retire all its matches. Trial history is retained.
+- **Variety**: `optimization.diversify_profiles` is a boolean, default false.
+  When a quota cuts the list, true keeps its winner, takes the highest-ranked
+  representative of each remaining family in rank order, then fills unused
+  places in the original order. A family is an ordered sequence of segment
+  types (topology if no design). This applies to linear retention, refinement
+  inputs and final output. It does not change scoring, loosen an obligation,
+  add evaluations or guarantee different sounds. With the same pool the
+  winner stays first; changing which profiles are refined can change later
+  results. If there are fewer places than families, some will be absent.
+- **Reading the results**: `top20_scores.csv` includes `total_length_cm`
+  and a human-readable `profile_cm` with segment positions, endpoint
+  diameters, type, material and explicit flare parameters (blank for missing
+  or incomplete drawings). `robustness_data` is `present` for a scenario
+  score; `nonlinear_data` is `present` for a boolean onset verdict, even
+  false. `disabled` indicates an explicitly disabled result block;
+  `unavailable` means missing or insufficient information. Presence is not
+  success. The French interpretation compares up to the first three rows,
+  including the first narrowest segment endpoint and the passive resonance.
+  Use the full JSON/YAML design for exact dimensions.
+
 ## 4. Config v1 compatibility policy
 
 This is a minimal compatibility policy for `dcalc.optimizer.config.v1`, not a full schema framework and not a promise to stabilize every field in `CONFIG_TEMPLATE_V1.yaml`.
@@ -138,7 +205,7 @@ This is a minimal compatibility policy for `dcalc.optimizer.config.v1`, not a fu
 | `OptimizerRunner` methods | Lower-level Python API for loading context, estimating runtime, running phases, finalizing, and exporting. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py` |
 | `python -m didgeridoo_optimizer.pipeline.run_optimizer --config <path>` | First stable user-facing CLI entry point for a full optimizer run from an explicit config path. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/tests/test_run_optimizer_cli.py` |
 | `--output-dir <path>` | Optional CLI override for the resolved output directory. The override is applied in memory and does not modify the config file. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/tests/test_run_optimizer_cli.py` |
-| `--dry-run` | Without DESIGN: reads config/schema, resolves paths, checks material/rules existence, rejects unsupported mandatory objectives and warns on unknown objectives; it does not load/validate material records, generate geometry, calculate acoustics or create outputs. With DESIGN: additionally loads materials and validates design/analysis as described in section 8. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/pipeline/fixed_design.py` |
+| `--dry-run` | Without DESIGN: reads config/schema, resolves paths, checks material/rules existence, previews search limits and variety, rejects unsupported mandatory objectives and warns on unknown objectives; it does not load/validate material records, generate geometry, calculate acoustics or create outputs. With DESIGN: additionally loads materials and validates design/analysis as described in section 8. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/pipeline/fixed_design.py` |
 | Full optimizer execution via CLI | Implemented through the CLI wrapper and exercised by a tiny full CLI smoke test that writes artifacts only in a temporary output directory. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/tests/test_run_optimizer_cli.py` |
 | Fixed-design CLI | Implemented via `--config <path> --design <path>`, with optional `--dry-run` and `--output-dir`; one linear evaluation only. Python adapter: `run_fixed_design(config_path, design_path, *, dry_run=False, output_dir_override=None)`. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/pipeline/fixed_design.py` |
 | CLI payload metadata | Optimizer CLI emits `schema_version: dcalc.optimizer.cli.v1` with `payload_type: dry_run` or `run_summary`. Fixed-design emits `schema_version: dcalc.fixed_design.result.v1` and `workflow: linear_fixed_design`, without optimizer `payload_type`. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/pipeline/fixed_design.py` |
@@ -146,7 +213,8 @@ This is a minimal compatibility policy for `dcalc.optimizer.config.v1`, not a fu
 
 Current contract coverage is specified by `test_run_optimizer_cli.py`,
 `test_fixed_design_input.py`, `test_fixed_design_cli.py`,
-`test_objective_activation.py`, `test_required_objectives.py`, `test_forced_response_cli.py` and
+`test_objective_activation.py`, `test_required_objectives.py`, `test_profile_choice.py`,
+`test_profile_chain.py`, `test_profile_budget.py`, `test_forced_response_cli.py` and
 `test_radiation_response.py` in `didgeridoo_optimizer/tests/`.
 This documentation update reads those tests; it does not report a new suite execution.
 

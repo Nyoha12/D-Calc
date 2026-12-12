@@ -10,7 +10,7 @@ import numpy as np
 import yaml
 
 from .plots import plot_impedance, plot_pareto, plot_radiation
-from .summaries import summarize_design, summarize_post_run_interpretation
+from .summaries import profile_readout, summarize_design, summarize_post_run_interpretation
 
 
 def _to_builtin(value: Any) -> Any:
@@ -49,6 +49,24 @@ def export_yaml(results: Any, path: str | Path) -> Path:
     return out
 
 
+def _stage_data(result: Mapping[str, Any], stage: str) -> str:
+    """Report available observations, not the success of the requested goal."""
+    data = result.get(stage)
+    if not isinstance(data, Mapping):
+        return 'unavailable'
+    if data.get('enabled') is False or data.get('status') == 'disabled':
+        return 'disabled'
+    if stage == 'robustness':
+        scenarios = data.get('scenario_results')
+        available = isinstance(scenarios, (list, tuple)) and any(
+            isinstance(row, Mapping) and 'robust_scenario_score' in row and row['robust_scenario_score'] is not None
+            for row in scenarios
+        )
+    else:
+        available = isinstance(data.get('onset_detected'), bool)
+    return 'present' if available else 'unavailable'
+
+
 def export_csv_scores(ranked: Sequence[Mapping[str, Any]], path: str | Path) -> Path:
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +74,12 @@ def export_csv_scores(ranked: Sequence[Mapping[str, Any]], path: str | Path) -> 
     for item in ranked:
         result = dict(item.get('result', item) or {})
         features = dict(result.get('features', {}) or {})
+        profile = profile_readout(result)
         row = {
+            'total_length_cm': profile.total_length_cm if profile else None,
+            'profile_cm': profile.profile_cm if profile else None,
+            'robustness_data': _stage_data(result, 'robustness'),
+            'nonlinear_data': _stage_data(result, 'nonlinear'),
             'report_rank': item.get('report_rank'),
             'design_id': result.get('design_id', item.get('design_id', item.get('id'))),
             'aggregate_score': result.get('aggregate_score', item.get('aggregate_score')),

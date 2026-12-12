@@ -24,11 +24,12 @@ from ..optimization import (
 )
 from ..optimization.objectives import (
     admissible,
-    admissible_candidates,
     check_required_objectives,
     required_objective_errors,
 )
-from ..optimization.selector import candidate_identity
+from ..optimization.profile_identity import (
+    candidate_identity, candidate_reference, diversify_profiles, profile_quota, profile_segments,
+)
 from ..reporting.export import (
     export_best_design_bundle,
     export_csv_scores,
@@ -37,7 +38,7 @@ from ..reporting.export import (
     export_yaml,
 )
 from ..reporting.plots import plot_pareto
-from ..reporting.ranking import rank
+from ..reporting.ranking import deduplicate, rank
 from ..pipeline.evaluate_linear import LinearEvaluationPipeline
 from ..pipeline.evaluate_nonlinear import NonlinearPipeline
 from ..pipeline.evaluate_robustness import RobustnessPipeline
@@ -51,17 +52,32 @@ CONFIG_SCHEMA_STATUS_MISSING_ASSUMED_V1 = "missing_assumed_v1"
 SUPPORTED_CONFIG_SCHEMA_VERSIONS = {CONFIG_SCHEMA_VERSION}
 
 
+def _preflight(config: Mapping[str, Any]) -> tuple[list[str], dict[str, Any] | None]:
+    """The classic search and its preview apply identical checks before any output."""
+    from ..optimization.runtime_estimator import linear_plan
+    from ..optimization.search_space import search_space_errors
+
+    errors = required_objective_errors(config) + search_space_errors(config)
+    try:
+        plan = dict(linear_plan(config), diversify_profiles=diversify_profiles(config))
+    except ValueError as exc:
+        errors.append(str(exc))
+        return errors, None
+    return errors, plan
+
+
 class OptimizerRunner:
     def load_context(self, config_path: str | Path, *, output_dir_override: str | Path | None = None) -> dict[str, Any]:
         config_file, config = self._load_config_file(config_path)
         config = self._apply_output_dir_override(config, output_dir_override)
 
-        check_required_objectives(config)
+        errors, _ = _preflight(config)
+        if errors:
+            raise ValueError("; ".join(errors))
         config_schema = self._config_schema_metadata(config)
         materials_cfg = self._config_section(config, "materials")
         materials_path = self._resolve_path(config_file, materials_cfg.get("database_file", "materials_base_v1.yaml"))
         variant_rules_path = self._resolve_path(config_file, materials_cfg.get("variant_rules_file", "wood_variant_rules_v1.yaml"))
-        output_dir = self._resolve_output_dir(config_file, config, create=True)
 
         material_db = MaterialDatabase.from_yaml(materials_path, variant_rules_path=variant_rules_path)
         linear_pipeline = LinearEvaluationPipeline()
@@ -71,6 +87,7 @@ class OptimizerRunner:
         search_space = SearchSpace(config, material_db)
         pareto = ParetoOptimizer()
         selector = FinalSelector()
+        output_dir = self._resolve_output_dir(config_file, config, create=True)
 
         return {
             "config_path": config_file,
@@ -111,7 +128,7 @@ class OptimizerRunner:
         return {
             "evaluated": pareto_run["evaluated"],
             "pareto_front": pareto_run["pareto_front"],
-            "ranked": ranked[: max(0, keep_n)],
+            "ranked": profile_quota(ranked, keep_n, config),
             "evaluation_count": int(pareto_run.get("evaluation_count", 0)),
             "generations_completed": int(pareto_run.get("generations_completed", 0)),
         }
@@ -125,7 +142,7 @@ class OptimizerRunner:
         robustness_pipeline: RobustnessPipeline = context["robustness_pipeline"]
         materials = context["material_db"]
         top_n = int(dict((config or {}).get("optimization", {}) or {}).get("top_n_for_robustness", len(ranked_linear)))
-        selected = admissible_candidates(ranked_linear, config)[: max(0, top_n)]
+        selected = profile_quota(deduplicate(ranked_linear, config), top_n, config)
         updated_candidates: list[dict[str, Any]] = []
         for candidate in selected:
             robust_result = robustness_pipeline.evaluate(candidate.get("result", candidate), config, materials)
@@ -151,7 +168,7 @@ class OptimizerRunner:
             return {"selected_count": 0, "evaluated": [], "ranked": []}
 
         top_n = int(nonlinear_cfg.get("run_only_for_top_n", dict((config or {}).get("optimization", {}) or {}).get("top_n_for_nonlinear", len(ranked_robust))))
-        selected = admissible_candidates(ranked_robust, config)[: max(0, top_n)]
+        selected = profile_quota(deduplicate(ranked_robust, config), top_n, config)
         updated_candidates: list[dict[str, Any]] = []
         for candidate in selected:
             nonlinear_result = nonlinear_pipeline.evaluate(candidate.get("result", candidate), config, materials_path)
@@ -179,12 +196,11 @@ class OptimizerRunner:
             config, linear_results, robust_results, nonlinear_results,
         )
         ranked_final = rank(merged_candidates, config)
-        selector: FinalSelector = context["selector"]
-        selector_method = str(dict((config or {}).get("optimization", {}) or {}).get("final_selector", "knee"))
-        best_candidate = selector.select_best(ranked_final, selector_method, config)
-        final_output_count = int(dict((config or {}).get("optimization", {}) or {}).get("final_output_count", 20))
-        top_n = selector.rank_top_n(ranked_final, final_output_count, selector_method, config)
-        ranked_top_n = rank(top_n, config)
+        # Re-solving the knee on a reduced shortlist could move its winner.
+        best_candidate = ranked_final[0] if ranked_final else {}
+        final_output_count = int((config.get("optimization") or {}).get("final_output_count", 20))
+        top_n = profile_quota(ranked_final, final_output_count, config)
+        ranked_top_n = [dict(c, report_rank=i) for i, c in enumerate(top_n, 1)]
         warnings = self._collect_warnings(runtime_info, best_candidate, config)
         if not best_candidate:
             keep = int((config.get("optimization") or {}).get("keep_top_n_linear", 1))
@@ -263,7 +279,7 @@ class OptimizerRunner:
 
         output_dir = self._resolve_output_dir(config_file, config, create=False)
 
-        errors = required_objective_errors(config)
+        errors, plan = _preflight(config)
         warnings: list[str] = objective_config_warnings(config)
         if not materials_exists:
             errors.append(f"Material database not found: {materials_path}")
@@ -275,6 +291,7 @@ class OptimizerRunner:
             "payload_type": "dry_run",
             "ok": not errors,
             "dry_run": True,
+            "search_plan": None if errors else plan,
             "config_path": str(config_file.resolve()),
             "config_schema_version": config_schema["config_schema_version"],
             "config_schema_status": config_schema["config_schema_status"],
@@ -378,7 +395,12 @@ class OptimizerRunner:
         config: Mapping[str, Any],
     ) -> dict[str, Any]:
         out = dict(candidate)
+        # A diagnostic may omit its input design. Keep the evaluated profile for
+        # retirement instead of invalidating siblings with the same parent ID.
+        original = candidate.get("result", candidate)
         out["result"] = dict(result)
+        if not profile_segments(result) and profile_segments(original):
+            out["result"]["design"] = original["design"]
         out["aggregate_score"] = float(result.get("aggregate_score", out.get("aggregate_score", float("-inf"))))
         out["valid"] = admissible(result, config)
         objective_scores = dict(result.get("objective_scores", {}) or {})
@@ -410,17 +432,19 @@ class OptimizerRunner:
     ) -> list[Mapping[str, Any]]:
         # Within a phase, filter before deduplication. Across phases a failed
         # re-evaluation must also retire the earlier result, even if not ranked.
-        merged = {candidate_identity(c): c for c in admissible_candidates(linear.get("ranked", []), config)}
+        merged = {candidate_identity(c): c for c in deduplicate(linear.get("ranked", []), config)}
         for phase in refinements:
             ranked = phase.get("ranked", [])
             rejected = {candidate_identity(c) for c in (*phase.get("evaluated", ()), *ranked)
                         if not admissible(c, config)}
-            # A diagnostic without a topology can invalidate an earlier version by ID.
-            missing_topology = {name for name, topology in rejected if topology == "candidate"}
-            for key in list(merged):
-                if key in rejected or key[0] in missing_topology:
+            # Raw diagnostics with no design can still revoke an earlier result
+            # by (ID, topology) or, if topology is also missing, by ID alone.
+            for key, candidate in list(merged.items()):
+                name, topology = candidate_reference(candidate)
+                if (key in rejected or ("reference", name, topology) in rejected
+                        or ("reference", name, "candidate") in rejected):
                     del merged[key]
-            for candidate in admissible_candidates(ranked, config):
+            for candidate in deduplicate(ranked, config):
                 merged[candidate_identity(candidate)] = candidate
         return list(merged.values())
 

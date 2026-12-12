@@ -8,11 +8,43 @@ from typing import Any, Callable, Mapping
 from ..tests.validation_cases import validation_cases
 
 
+def linear_plan(config: Mapping[str, Any] | None) -> dict[str, int]:
+    """Upper bounds for ParetoOptimizer.run and linear retention, excluding benchmarks."""
+    options = (config or {}).get("optimization", {})
+    if not isinstance(options, Mapping):
+        raise ValueError("optimization must be a mapping")
+
+    def count(name: str, default: int) -> int:
+        value = options.get(name, default)
+        if type(value) is not int:
+            raise ValueError(f"optimization.{name} must be an integer")
+        return value
+
+    population = max(1, count("random_initial_population", 200))
+    generations = max(1, count("generations", 1))
+    budget = 0 if options.get("linear_budget") is None else count("linear_budget", 0)
+    if budget < 0:
+        raise ValueError("optimization.linear_budget must be non-negative")
+
+    # The initial population is the first generation, not an extra one.
+    evaluations = population * generations
+    if budget:
+        evaluations = min(evaluations, budget)
+    keep = max(0, count("keep_top_n_linear", evaluations))
+    return {
+        "population": population,
+        "generations": generations,
+        "linear_evaluations": evaluations,
+        "retained_linear": min(keep, evaluations),
+    }
+
+
 class RuntimeEstimator:
     """Estimate optimizer runtime from config and optional microbenchmarking."""
 
     def analytical_estimate(self, config: Mapping[str, Any] | None) -> dict[str, Any]:
         cfg = dict(config or {})
+        n_eval = linear_plan(cfg)["linear_evaluations"]
         opt_cfg = dict(cfg.get("optimization", {}) or {})
         rt_cfg = dict(cfg.get("runtime_estimation", {}) or {})
         freq_cfg = dict(cfg.get("frequency_analysis", {}) or {})
@@ -21,10 +53,6 @@ class RuntimeEstimator:
         materials_cfg = dict(cfg.get("materials", {}) or {})
         nonlinear_cfg = dict(cfg.get("nonlinear_simulation", {}) or {})
 
-        population = int(opt_cfg.get("random_initial_population", 200))
-        generations = int(opt_cfg.get("generations", 100))
-        linear_budget = int(opt_cfg.get("linear_budget", 0) or 0)
-        n_eval = linear_budget if linear_budget > 0 else population * max(generations + 1, 1)
         n_f = int(freq_cfg.get("n_points", 4096))
 
         body_cfg = dict(geom_cfg.get("body_segments", {}) or {})
