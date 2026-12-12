@@ -30,6 +30,9 @@ Implemented:
 - separate forced-response and thermoviscous reference diagnostics
 - targeted calibration (post-Sprint 8 work continues)
 
+For position settings and insertion marks in millimetres, see the
+[workshop guide](project_specs/POSITION_MARKS_01.md) (`tools.position_sheet --workshop`).
+
 ## Current CLI / optimizer status
 
 Three workflows are implemented. The optimizer selects candidates, fixed-design

@@ -6,6 +6,9 @@ retenu ? La fiche présente les résultats de [la recherche](POSITION_SEARCH_01.
 et du [classement](POSITION_PRIORITIES_01.md) pour chaque instrument fixe,
 coulisse ou assemblage de kit, dans les scénarios demandés.
 
+Pour la lecture courte et les cotes à tracer, ajouter `--workshop` :
+[repères d’atelier](POSITION_MARKS_01.md).
+
 Depuis la racine du dépôt, avec une demande T13 et ses ancrages :
 
 ```sh
