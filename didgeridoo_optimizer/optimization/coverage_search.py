@@ -4,6 +4,7 @@ from __future__ import annotations
 from itertools import product
 from typing import Any, Iterator, Mapping
 
+from .coverage_grid import indexed_codes
 from .profile_bounds import ProfileBounds
 from .profile_identity import candidate_identity
 from .runtime_estimator import linear_plan
@@ -11,23 +12,32 @@ from .runtime_estimator import linear_plan
 _GRID_LIMIT = 4096
 
 
+def _closed_grid(config, bounds):
+    body = config.get("geometry_constraints", {}).get("body_segments", {})
+    count = body.get("min_count")
+    return (count is not None and body.get("max_count") == count
+            and bounds.length[0] == bounds.length[1]
+            and not bounds.steps and bounds.reverse
+            and config.get("topology", {}).get("allow_bell") is False
+            and len(config.get("materials", {}).get("allowed_materials", [])) == 1)
+
+
 def coverage_plan(config: Mapping[str, Any]) -> dict[str, Any]:
     """Recognize only a closed construction set, not a discretized continuum."""
     limit = linear_plan(config)["linear_evaluations"]
     bounds = ProfileBounds(config)
-    body = config.get("geometry_constraints", {}).get("body_segments", {})
-    count = body.get("min_count")
     size = None
-    if (count in (1, 2) and body.get("max_count") == count
-            and bounds.length[0] == bounds.length[1]
-            and not bounds.steps and bounds.reverse
-            and config.get("topology", {}).get("allow_bell") is False
-            and len(config.get("materials", {}).get("allowed_materials", [])) == 1):
+    if _closed_grid(config, bounds):
         # One inlet. Each segment either copies it (cylinder) or has any
         # of n outlets (cone), including a cone with equal end diameters.
+        count, _ = bounds.layouts[0]
         n = bounds.grid[1] - bounds.grid[0] + 1
         size = n * (n + 1) ** count
         limit = min(limit, size)
+        try:
+            str(size)  # JSON/YAML must respect the interpreter's integer digit limit.
+        except ValueError:
+            size = None
 
     exact = size is not None and size <= _GRID_LIMIT and limit == size
     return dict(mode="exact" if exact else "hybrid", domain_size=size, linear_evaluations=limit)
@@ -62,7 +72,7 @@ def iter_exact_profiles(config: Mapping[str, Any]) -> Iterator[list[dict[str, An
         yield _segments(bounds, material, code)
 
 
-def _grid_trials(space):
+def _small_codes(space):
     # For any joint diameters there is exactly one representation with
     # cylinders on all constant sections. Evaluate that representation
     # before spending calls on equivalent constant-diameter cones.
@@ -83,11 +93,22 @@ def _grid_trials(space):
 
     for groups in (first, deferred):
         for code in _round_robin(list(groups.values()), rng):
-            body = _segments(bounds, space.allowed_material_ids[0], code)
-            trial = space.repair_genome(dict(body_segments=body, metadata={"origin": "coverage_grid"}))
-            if space.decode(trial)["segments"] != body:
-                raise ValueError("coverage: decoded construction differs from its grid point")
-            yield trial
+            yield code, "coverage_grid"
+
+
+def _grid_trials(space, domain):
+    bounds = space.bounds
+    count, _ = bounds.layouts[0]
+    if count <= 2 and domain is not None and domain <= _GRID_LIMIT:
+        codes = _small_codes(space)
+    else:
+        codes = indexed_codes(bounds, space.rng)
+    for code, origin in codes:
+        body = _segments(bounds, space.allowed_material_ids[0], code)
+        trial = space.repair_genome(dict(body_segments=body, metadata={"origin": origin}))
+        if space.decode(trial)["segments"] != body:
+            raise ValueError("coverage: decoded construction differs from its grid point")
+        yield trial
 
 
 def _round_robin(groups, rng):
@@ -139,7 +160,7 @@ def run_coverage(optimizer, evaluator, space, config):
         raise ValueError("coverage: configuration differs from the search space")
     plan = coverage_plan(config)
     domain = plan["domain_size"]
-    grid = _grid_trials(space) if domain is not None and domain <= _GRID_LIMIT else None
+    grid = _grid_trials(space, domain) if _closed_grid(config, space.bounds) else None
     schedule = linear_plan(config)
     history, parents, seen = [], [], set()
     generations = 0
