@@ -18,6 +18,9 @@ se calcule sur le **drone observé** dans la fenêtre `d` du même signal, pas
 sur la cible Ré2. Les toots doivent disposer de supports distincts, avec
 les mêmes règles d’affectation, de chevauchement et d’ambiguïté que T13.
 
+Pour vérifier aussi les intervalles joués **entre** ces positions, voir
+[POSITION-INTERVALS-01](POSITION_INTERVALS_01.md).
+
 ## Lire la carte
 
 Le texte par défaut (`--text`) commence par le verdict global et la sélection.
