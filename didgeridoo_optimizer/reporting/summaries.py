@@ -214,7 +214,9 @@ def _coverage_lines(coverage: Mapping[str, Any] | None) -> list[str]:
         labels = {
             "coverage_grid": "grille",
             "coverage_grid_corner": "coins de la grille",
-            "coverage_grid_other": "autres points de la grille",
+            "coverage_grid_interior": "intérieur de la grille",
+            "coverage_grid_mixed": "diamètres intérieurs et bornes",
+            "coverage_grid_local": "ajustements locaux",
             "coverage_grid_variant": "variantes de construction",
             "coverage_wide": "tirages sur toute la plage",
             "coverage_edge": "tirages aux bornes",
@@ -230,6 +232,22 @@ def _coverage_lines(coverage: Mapping[str, Any] | None) -> list[str]:
         if origins:
             lines.append("- Formes vues pour la première fois / appels par méthode, selon l’ordre des essais — "
                          + ", ".join(origins) + ".")
+    progress = coverage.get("linear_progress")
+    if progress and progress["history_complete"] and progress["recent_evaluations"]:
+        if progress["best_at_evaluation"] is not None:
+            lines.append(
+                "- Meilleur score agrégé linéaire admissible observé "
+                f"— {_format_number(progress['best_aggregate_score'])} à l’essai "
+                f"{progress['best_at_evaluation']}. Essais depuis ce record — "
+                f"{progress['evaluations_since_best']}."
+            )
+        gain = progress["recent_gain"]
+        gain_text = f"{gain:+.6g}" if gain is not None else "non calculable"
+        lines.append(
+            f"- Sur les {progress['recent_evaluations']} derniers essais, "
+            f"{progress['recent_new_bores']} nouvelles formes. Gain du meilleur score "
+            f"linéaire admissible — {gain_text}. Un plateau ne prouve pas l’optimalité."
+        )
     for key, label in (("robustness", "Robustesse"), ("nonlinear", "Simulation non linéaire")):
         data = coverage[key]
         if key == "nonlinear" and not coverage["nonlinear_enabled"] and not data["calls"]:

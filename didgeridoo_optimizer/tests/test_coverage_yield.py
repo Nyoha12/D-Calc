@@ -163,3 +163,36 @@ def test_legacy_report_can_still_be_rendered():
                 del stage[key]
     text = summarize_post_run_interpretation({"search_coverage": report})
     assert "0 constructions distinctes" in text and "Formes intérieures" not in text
+
+
+def test_linear_progress_distinguishes_ties_failures_and_new_shapes():
+    def row(score, length, hz=70):
+        return dict(trial(section(length_cm=length)), aggregate_score=score, features=dict(f0_hz=hz))
+
+    rows = [row(-.2, 90), row(.99, 91, hz=90), row(.0, 92), row(.0, 92),
+            row(float("nan"), 93), row(-.1, 95), row(.3, 95), row(.3, 96)]
+    cfg = {"objectives": {"drone_f0": dict(enabled=True, hard_constraint=True, target_range_hz=[65, 75])}}
+    report = search_coverage(cfg, dict(evaluated=rows), {}, {})
+    assert report["linear_progress"] == dict(
+        history_complete=True, scored_admissible_evaluations=6, best_aggregate_score=.3,
+        best_at_evaluation=7, evaluations_since_best=1, strict_improvements=2,
+        recent_evaluations=2, recent_new_bores=1, recent_gain=.3,
+    )
+    text = summarize_post_run_interpretation({"search_coverage": report})
+    assert "à l’essai 7" in text and "+0.3" in text
+    unknown = search_coverage(cfg, dict(evaluation_count=9, evaluated=rows), {}, {})["linear_progress"]
+    assert not unknown["history_complete"] and unknown["best_at_evaluation"] is None
+    assert unknown["recent_gain"] is None and unknown["evaluations_since_best"] is None
+    plateau = search_coverage(cfg, dict(evaluated=rows + [rows[-1]] * 5), {}, {})["linear_progress"]
+    assert plateau["recent_gain"] == 0 and plateau["evaluations_since_best"] == 6
+    assert plateau["recent_new_bores"] == 0
+
+
+@pytest.mark.parametrize("rows", [[], [dict(valid=False)], [trial(section())],
+                                  [dict(trial(section()), aggregate_score=float("inf"))],
+                                  [dict(trial(section()), aggregate_score=10**400)]])
+def test_progress_missing_finite_admissible_score(rows):
+    progress = search_coverage({}, {"evaluated": rows}, {}, {})["linear_progress"]
+    assert progress["scored_admissible_evaluations"] == 0
+    assert progress["best_aggregate_score"] is None and progress["recent_gain"] is None
+    assert progress["evaluations_since_best"] is None

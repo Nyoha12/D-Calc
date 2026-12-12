@@ -1,9 +1,11 @@
 """Sample closed diameter grids without allocating the Cartesian product."""
 from __future__ import annotations
 
+import math
 from random import Random
 from typing import Iterator
 
+from .objectives import admissible
 from .profile_bounds import ProfileBounds
 
 
@@ -46,16 +48,85 @@ def _complement(rank: int, radix: int, ordinary: int, width: int) -> Iterator[in
         suffixes //= radix
 
 
-def _central_rank(n: int, width: int, rng: Random) -> int:
-    """Rank of a straight middle bore in the non-corner permutation."""
-    middle = n // 2 if n % 2 else rng.choice((n // 2 - 1, n // 2))
-    digit = middle + 1  # The first two digits are reserved for endpoints.
-    # This word starts with a non-endpoint, then repeats the same digit.
-    suffixes = n ** (width - 1)
-    return (digit - 2) * suffixes + digit * ((suffixes - 1) // (n - 1))
+def _central_rank(radix: int, width: int, rng: Random) -> int:
+    """Rank of a straight middle bore among the strictly interior shapes."""
+    if radix == 1:
+        return 0
+    digit = radix // 2 if radix % 2 else rng.choice((radix // 2 - 1, radix // 2))
+    return digit * ((radix ** width - 1) // (radix - 1))
 
 
-def indexed_codes(bounds: ProfileBounds, rng: Random) -> Iterator[tuple[list[int | None], str]]:
+def _mixed_digits(rank: int, n: int, width: int) -> Iterator[int]:
+    """Visit both an endpoint (0 or 1) and an interior tick (2 through n-1).
+
+    Partition by the first joint. Its suffix must include at least one
+    joint from the opposite group. Swap the digit labels for the second
+    partition so the same complement decoder covers both.
+    """
+    starts_at_end = 2 * (n ** (width - 1) - 2 ** (width - 1))
+    if rank < starts_at_end:
+        tail, first = divmod(rank, 2)
+        yield first
+        yield from _complement(tail, n, 2, width - 1)
+    else:
+        tail, first = divmod(rank - starts_at_end, n - 2)
+        yield first + 2
+        for d in _complement(tail, n, n - 2, width - 1):
+            yield (d + 2) % n
+
+
+class GridRefinement:
+    """Try local moves only after observing differences in admissible scores."""
+
+    def __init__(self, bounds: ProfileBounds, rng: Random):
+        self.bounds = bounds
+        self.rng = rng
+        self.best = -math.inf
+        self.low = math.inf
+        self.moves = iter(())
+        self.visited = set()
+
+    def observe(self, rows, config):
+        winner = None
+        for row in rows:
+            score = row["aggregate_score"]
+            if not math.isfinite(score) or not admissible(row, config):
+                continue
+            self.low = min(self.low, score)
+            if score > self.best:
+                self.best = score
+                winner = row["genome"]["body_segments"]
+        if winner:
+            diameters = [winner[0]["d_in_cm"], *(s["d_out_cm"] for s in winner)]
+            self.moves = self._moves([round(d / self.bounds.step) for d in diameters])
+
+    def _moves(self, joints):
+        # A strict improvement restarts the sweep. Otherwise narrow the
+        # radius to one tick, then give all slots back to exploration.
+        lo, hi = self.bounds.grid
+        axes = list(range(len(joints)))
+        self.rng.shuffle(axes)
+        radius = max(1, (hi - lo) // 4)
+        while radius:
+            for i in axes:
+                sign = self.rng.choice((-1, 1))
+                for delta in (sign * radius, -sign * radius):
+                    tick = joints[i] + delta
+                    if lo <= tick <= hi:
+                        yield (*joints[:i], tick, *joints[i+1:])
+            radius //= 2
+
+    def suggest(self):
+        if self.low < self.best:
+            for joints in self.moves:
+                if joints not in self.visited and any(t not in self.bounds.grid for t in joints):
+                    return joints
+        return None
+
+
+def indexed_codes(
+    bounds: ProfileBounds, rng: Random, guide: GridRefinement | None = None,
+) -> Iterator[tuple[list[int | None], str]]:
     """One canonical construction per bore, then the remaining constructions.
 
     The first code value is the inlet tick. Subsequent values are cone
@@ -67,25 +138,53 @@ def indexed_codes(bounds: ProfileBounds, rng: Random) -> Iterator[tuple[list[int
     width = count + 1
     bores = n ** width
     corners = min(2, n) ** width
-    others = bores - corners
+    interior = max(n - 2, 0) ** width
+    mixed = bores - corners - interior
     corner_order = _permutation(corners, rng)
-    # Include a central reference even when most bores touch a bound.
-    first = _central_rank(n, width, rng) if others else None
-    other_order = _permutation(others, rng, first)
+    first = _central_rank(n - 2, width, rng) if interior else None
+    inner_order = _permutation(interior, rng, first)
+    mixed_order = _permutation(mixed, rng)
 
-    # Reserve one in four calls for corners while both sets are available.
-    # This is a sampling heuristic, not a weighting of the objectives.
+    def unvisited(order):
+        for digits in order:
+            # Digits 0 and 1 address the two endpoints, the rest the interior.
+            joints = tuple(lo if d == 0 else hi if d == 1 else lo + d - 1 for d in digits)
+            if guide is None or joints not in guide.visited:
+                yield joints
+
+    end_points = unvisited(_digits(i, min(2, n), width) for i in corner_order)
+    inner_points = unvisited((d + 2 for d in _digits(i, n - 2, width)) for i in inner_order)
+    mixed_points = unvisited(_mixed_digits(i, n, width) for i in mixed_order)
+
+    # Protect the interior as well as the corners as dimension grows.
+    # Each cycle tries interior, mixed, local (or a random non-corner),
+    # then a corner. Redistribute empty slots. A local move consumes one
+    # shape from its own class and will be skipped in that permutation.
     for index in range(bores):
-        if corners and (not others or index % 4 == 3):
-            digits = _digits(next(corner_order), min(2, n), width)
+        slot = index % 4
+        local = guide.suggest() if guide and slot == 2 and (mixed or interior) else None
+        if local is not None:
+            joints = local
+            origin = "coverage_grid_local"
+            if any(t in bounds.grid for t in joints):
+                mixed -= 1
+            else:
+                interior -= 1
+        elif corners and (not (mixed or interior) or slot == 3):
+            joints = next(end_points)
             origin = "coverage_grid_corner"
             corners -= 1
+        elif interior and (not mixed or slot == 0 or
+                           (slot != 1 and rng.randrange(interior + mixed) < interior)):
+            joints = next(inner_points)
+            origin = "coverage_grid_interior"
+            interior -= 1
         else:
-            digits = _complement(next(other_order), n, 2, width)
-            origin = "coverage_grid_other"
-            others -= 1
-        # Digits 0 and 1 address the two endpoints, the rest the interior.
-        joints = [lo if d == 0 else hi if d == 1 else lo + d - 1 for d in digits]
+            joints = next(mixed_points)
+            origin = "coverage_grid_mixed"
+            mixed -= 1
+        if guide:
+            guide.visited.add(joints)
         code = [joints[0]]
         code.extend(None if a == b else b for a, b in zip(joints, joints[1:]))
         yield code, origin

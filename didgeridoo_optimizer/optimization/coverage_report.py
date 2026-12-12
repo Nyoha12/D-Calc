@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import math
+from numbers import Real
 from typing import Any, Mapping
 
 from .bore_identity import observation_keys
@@ -81,6 +83,17 @@ def _refinement(stage, name, families):
     }, _families(profiles)
 
 
+def _observed_score(item):
+    score = item.get("aggregate_score", item.get("result", item).get("aggregate_score"))
+    if isinstance(score, Real) and not isinstance(score, bool):
+        try:
+            if math.isfinite(score):
+                return float(score)
+        except OverflowError:
+            pass
+    return None
+
+
 def _origin_counts():
     return {"calls": 0, "new_bores": 0, "unidentified_calls": 0}
 
@@ -102,7 +115,15 @@ def search_coverage(config, linear, robust, nonlinear) -> dict[str, Any]:
     known = 0
     # Credit the first observation across all origins in evaluation order.
     # Proposals discarded before an evaluation never enter this history.
-    for item in rows:
+    # A compact running record of the *observed* admissible aggregate.
+    # This is separate from the final selector and downstream refinements.
+    best = best_at = previous = None
+    scored = improvements = recent_bores = 0
+    recent = (trials + 3) // 4
+    boundary = trials - recent
+    for index, item in enumerate(rows, 1):
+        if index == boundary + 1:
+            previous = best
         counts = by_origin[_origin(item)]
         counts["calls"] += 1
         key, bore = observation_keys(item)
@@ -110,6 +131,7 @@ def search_coverage(config, linear, robust, nonlinear) -> dict[str, Any]:
             counts["unidentified_calls"] += 1
         elif bore not in bores:
             counts["new_bores"] += 1
+            recent_bores += int(index > boundary)
             bores.add(bore)
         if key is None:
             continue
@@ -117,12 +139,34 @@ def search_coverage(config, linear, robust, nonlinear) -> dict[str, Any]:
         known += 1
         if admissible(item, config):
             eligible.add(key)
+            score = _observed_score(item)
+            if score is not None:
+                scored += 1
+                if best is None or score > best:
+                    improvements += int(best is not None)
+                    best, best_at = score, index
             if bore is not None:
                 eligible_bores.add(bore)
     if trials > len(rows):
         by_origin["unknown"]["calls"] += trials - len(rows)
         by_origin["unknown"]["unidentified_calls"] += trials - len(rows)
     unidentified = sum(group["unidentified_calls"] for group in by_origin.values())
+
+    # Gaps make chronological claims unsafe. A gain needs an earlier
+    # finite reference, including when that reference was zero or negative.
+    complete = trials == len(rows)
+    gain = best - previous if previous is not None else None
+    progress = {
+        "history_complete": complete,
+        "scored_admissible_evaluations": scored,
+        "best_aggregate_score": best,
+        "best_at_evaluation": best_at if complete else None,
+        "evaluations_since_best": trials - best_at if complete and best_at is not None else None,
+        "strict_improvements": improvements if complete else None,
+        "recent_evaluations": recent if complete else None,
+        "recent_new_bores": recent_bores if complete else None,
+        "recent_gain": gain if complete and gain is not None and math.isfinite(gain) else None,
+    }
 
     retained, retained_bores = set(), set()
     for item in linear.get("ranked", []):
@@ -150,6 +194,7 @@ def search_coverage(config, linear, robust, nonlinear) -> dict[str, Any]:
         "repeated_bore_evaluations": trials - unidentified - len(bores),
         "unidentified_bore_evaluations": unidentified,
         "by_origin": dict(by_origin),
+        "linear_progress": progress,
         "repeated_evaluations": known - len(profiles),
         "unidentified_evaluations": trials - known,
         "admissible_profiles": len(eligible),

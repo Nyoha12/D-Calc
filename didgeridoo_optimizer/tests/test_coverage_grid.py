@@ -69,7 +69,8 @@ def test_partial_grid_is_reproducible_across_batch_sizes(count, ticks, db):
     for i, (bore, row) in enumerate(zip(bores, linear["evaluated"]), 1):
         corner = set(bore) <= {2, ticks + 1}
         assert corner == (i % 4 == 0 and i // 4 <= 2 ** (count + 1))
-        origin = "coverage_grid_corner" if corner else "coverage_grid_other"
+        inside = not (set(bore) & {2, ticks + 1})
+        origin = "coverage_grid_" + ("corner" if corner else "interior" if inside else "mixed")
         assert row["genome"]["metadata"]["origin"] == origin
 
 
@@ -86,6 +87,23 @@ def test_large_domain_keeps_variants_without_certifying_exhaustion(count, ticks)
     for code, _ in indexed_codes(ProfileBounds(cfg), Random(47)):
         remaining.remove(tuple(code))
     assert not remaining
+
+
+@pytest.mark.parametrize("count,ticks", [(3, 5), (4, 4), (6, 3), (2, 19), (1, 100)])
+def test_sampling_protects_interior_and_mixed_shapes(count, ticks):
+    bounds = ProfileBounds(grid(count, ticks, 28))
+    codes = indexed_codes(bounds, Random(59))
+    for i in range(28):
+        code, origin = next(codes)
+        lo, hi = bounds.grid
+        ends = {t in (lo, hi) for t in code if t is not None}
+        if i % 4 == 0 and (ticks > 3 or i == 0):
+            # In a three-tick grid the sole interior shape is the reference.
+            assert ends == {False}
+        if i % 4 == 1:
+            assert ends == {True, False}
+        expected = {(False,): "interior", (True,): "corner", (False, True): "mixed"}
+        assert origin == "coverage_grid_" + expected[tuple(sorted(ends))]
 
 
 def test_extreme_count_and_grid_are_lazy_and_serializable(db, monkeypatch):
@@ -127,3 +145,74 @@ def test_open_or_unrecognized_space_never_gets_a_grid_claim(constraint):
     else:
         cfg["materials"]["allowed_materials"] = []
     assert coverage_plan(cfg) == dict(mode="hybrid", domain_size=None, linear_evaluations=400)
+
+
+@pytest.mark.parametrize("population", [1, 13])
+def test_local_moves_preserve_exhaustion_and_priority(population, db):
+    cfg = grid(3, 5, 1080, population)
+    cfg["objectives"] = {"fabrication_simplicity": {"enabled": True}}
+    visits, linear = run(cfg, db)
+    report = search_coverage(cfg, linear, {}, {})
+    assert report["linear_domain_exhausted"]
+    assert report["distinct_bores"] == len({joints(v) for v in visits[:625]}) == 625
+    assert len(set(visits)) == 1080
+    local = report["by_origin"]["coverage_grid_local"]
+    assert 0 < local["calls"] == local["new_bores"] <= 625 // 4
+    # The score is flat once the best first segment has been reached.
+    # A finite local sweep must eventually cede the slots to exploration.
+    assert "coverage_grid_local" not in {
+        item["genome"]["metadata"]["origin"] for item in linear["evaluated"][500:]
+    }
+
+
+def test_refinement_uses_only_admissible_feedback_and_shrinks_to_one_tick():
+    from didgeridoo_optimizer.optimization.coverage_grid import GridRefinement
+
+    cfg = grid(3, 17, 100)
+    cfg["objectives"] = {"drone_f0": dict(enabled=True, hard_constraint=True, target_range_hz=[65, 75])}
+    guide = GridRefinement(ProfileBounds(cfg), Random(12))
+
+    def row(d, score, hz=70):
+        body = [dict(d_in_cm=d, d_out_cm=d) for _ in range(3)]
+        return dict(genome=dict(body_segments=body), valid=True, aggregate_score=score,
+                    result={"features": {"f0_hz": hz}})
+
+    guide.observe([row(10, .8), row(2, 1, 80), row(4, float("inf"))], cfg)
+    assert guide.suggest() is None
+    guide.observe([row(11, .7)], cfg)
+    moves = list(iter(guide.suggest, None))
+    assert len(moves) == len(set(moves)) == 24
+    assert [sum(abs(d - 10) for d in point) for point in moves] == [4] * 8 + [2] * 8 + [1] * 8
+    guide.observe([row(9, .8)], cfg)
+    assert guide.suggest() is None
+    guide.observe([row(9, .81)], cfg)
+    assert sum(abs(d - 9) for d in guide.suggest()) == 4
+
+
+def test_local_slots_depend_on_feedback_without_removing_global_exploration(db):
+    from didgeridoo_optimizer.optimization.pareto import ParetoOptimizer
+    from didgeridoo_optimizer.optimization.search_space import SearchSpace
+
+    cfg = grid(4, 6, 40, 8)
+    cfg["objectives"] = {"drone_f0": dict(enabled=True, hard_constraint=True, target_range_hz=[65, 75])}
+
+    def sequence(flat):
+        space = SearchSpace(cfg, db, rng_seed=73)
+
+        def judge(genome):
+            design = space.decode(genome)
+            inlet = design["segments"][0]["d_in_cm"]
+            return dict(design=design, valid=True, features=dict(f0_hz=70),
+                        aggregate_score=.5 if flat else inlet / 7)
+
+        rows = ParetoOptimizer().run(judge, space, cfg)["evaluated"]
+        return [(shape(row["result"]["design"]["segments"]), row["genome"]["metadata"]["origin"])
+                for row in rows]
+
+    flat, guided = sequence(True), sequence(False)
+    assert guided == sequence(False)
+    assert flat[:8] == guided[:8]
+    assert all(o != "coverage_grid_local" for _, o in flat)
+    assert any(o == "coverage_grid_local" for _, o in guided)
+    assert len({joints(v) for v, _ in guided}) == 40
+    assert all(o == "coverage_grid_corner" for _, o in guided[3::4])

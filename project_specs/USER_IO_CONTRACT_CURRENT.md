@@ -208,17 +208,48 @@ optimization:
   instead: the sampler rotates through type families and mixes grid corners
   with other points. Raising the budget cannot exceed population × generations.
   The separate runtime estimator can still count all 40 trials.
-- **Know the limits.** Exact traversal requires one or two fixed-count,
-  fixed-length body sections, continuous joints, reverse tapers allowed,
-  no bell and a single explicitly allowed material. With n diameter ticks
-  and k sections, the grid has n × (n + 1)^k constructions. The budget must
-  cover that size *and* the size must be at most 4096. Otherwise expect
-  `hybrid`. Size and budget sufficiency are null for unrecognized domains.
-  For broader designs, search mixes exploration of the permitted ranges
-  with variation of ranked proposals. Bounded retries for duplicates can
-  stop the search below budget without exhausting the design space. The
-  existing body and bell material recommendations still apply. Coverage
-  changes geometry sampling, not material eligibility or calibration.
+- **Count constructions and bores separately.** A closed grid requires a
+  fixed number k of body sections, each with the same locked length,
+  continuous joints, reverse tapers allowed, no bell and one explicitly
+  allowed material. For n diameter ticks it has n × (n + 1)^k constructions
+  and n^(k + 1) distinct joint-diameter sequences. The first pass uses a
+  cylinder wherever adjacent diameters match. Only after all these shapes
+  does it visit variants with one or more equal-ended cones. For example,
+  with three 33 cm sections and diameters from 2 to 6 cm in 1 cm steps,
+  30 calls see 30 bores, 625 cover every bore, and 1080 cover every
+  construction. Set population × generations and the budget accordingly.
+  A partial run stays `hybrid`. The `exact` plan and the explicit set
+  comparison require at most 4096 constructions and enough calls. Larger
+  grids keep the no-replacement traversal without claiming certified
+  exhaustion. An unrecognized space or an integer too large to serialize
+  has null size and budget sufficiency.
+- **How the grid is searched.** Grids with one or two sections and at most
+  4096 constructions keep their family rotation. Other closed grids draw
+  indices lazily, so they need no Cartesian array. With three or more ticks
+  the first draw is a straight middle bore. A cycle reserves one draw for
+  strictly interior shapes, one for shapes mixing interior and endpoint
+  diameters, one for refinement or an additional non-corner, and one for
+  corners (every diameter at a bound). Exhausted groups release their slots.
+  These proportions are heuristics. The sample is deliberately nonuniform.
+- **How local refinement works.** With active score weights, different
+  finite admissible aggregate scores in completed generations can guide
+  the third draw of each cycle. It varies one joint of the best observed
+  aggregate at a time in seeded order. The initial radius is one quarter
+  of the grid span in ticks, rounded down with a minimum of one. Each sweep
+  halves the radius down to one tick. A strict improvement restarts the
+  sweep. When no fresh moves remain the slot goes back to exploration.
+  No extra calls, finer grid or relaxation of constraints is implied.
+  Generation size affects when feedback is available. The final selector
+  may prefer a different candidate, especially with several objectives.
+- **Other designs.** The hybrid sampler mixes broad draws, bounds and
+  variations of ranked proposals. For continuous nondecreasing bodies
+  without a bell, broad draws sample ordered joint diameters directly.
+  A previously seen bore with the same material sequence can be deferred
+  within the batch. Different sequences stay eligible, and deferred
+  constructions can fill unused places. Bounded retries can stop the run
+  below budget without exhausting the design space. Existing material
+  recommendations still apply. The classic search retains its sampling
+  order. Reproduce coverage runs with the same code, seed and configuration.
 - **Budget later checks separately.** For a truncated quota K ≥ 2, coverage
   keeps the winner and reserves up to ceil(K/4) places for profiles far
   from it in ordered construction dimensions, types and materials. At
@@ -240,6 +271,24 @@ optimization:
   `profiles_with_data` (same evidence rule as CSV) and `families_without_data`.
   Inspect `post_run_interpretation.txt` for the short French account. Neither
   mode certifies a global optimum, a played note or a sound.
+- **Decide what to inspect next.** `distinct_bores`, `admissible_bores`
+  and `retained_bores` count shapes of identified constructions. A bore
+  preserves section boundaries, lengths, both diameters and flare parameters
+  exactly. It ignores material and treats a constant cone as a cylinder.
+  A change of material can therefore count as a new construction on a
+  repeated bore. No acoustic equivalence is inferred. `by_origin` counts
+  evaluated calls, unidentified calls and first observations of bores in
+  trial order (`new_bores`). Rejected proposals before evaluation are absent.
+  Compare `distinct_bores` with `bores_with_data` at each later stage.
+- **Interpret progress.** `linear_progress` tracks the highest finite
+  admissible linear aggregate for identified profiles. The first score
+  starts the record. Only strict improvements move it. The report gives
+  the first evaluation reaching the record (one-based), subsequent calls,
+  and new bores and score gain in the last quarter of calls (rounded up).
+  A missing earlier reference leaves gain null. Incomplete trial histories
+  leave timing and gain null. A plateau with many new shapes can still
+  hide rare solutions. Few new shapes can motivate another seed or revised
+  ranges. These observations neither stop a run nor raise its budget.
 
 ## 4. Config v1 compatibility policy
 
