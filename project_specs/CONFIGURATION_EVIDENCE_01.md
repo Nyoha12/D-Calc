@@ -67,7 +67,7 @@ with TemporaryDirectory() as folder:
                     str(root/"ancrages.json"), "--text"], check=True)
 ```
 
-Sans `--text`, la sortie standard est le JSON `dcalc.configuration_evidence.report.v1`.
+Sans `--text` ni `--diagnostic`, la sortie standard est le JSON `dcalc.configuration_evidence.report.v1`.
 Code 0 : au moins un candidat conforme ; 1 : aucun candidat démontré conforme
 (consulter les états) ; 2 : demande contradictoire ou syntaxe CLI incorrecte ;
 3 : lecture refusée, dont intégrité, format d'échange et budgets de lecture.
@@ -75,6 +75,91 @@ Un refus n'est pas une conclusion acoustique. L'API lève `ValueError` en cas
 de preuve rejetée. Elle détache les données du rapport par copie JSON, sans
 modifier les entrées. Le rapport contient la demande d'origine et son empreinte,
 les ancrages, les reçus de lecture, les observations et les résultats détaillés.
+
+## Lire le diagnostic d’une configuration
+
+`python -m tools.configuration_evidence --request demande.json --anchors ancrages.json --diagnostic`
+donne le détail des décisions. Cette option et `--text` sont exclusives. Sans
+les deux options, le JSON v1 est inchangé. Les codes de sortie sont identiques.
+En mémoire, `from tools.configuration_diagnostic import render_diagnostic`
+puis `render_diagnostic(rapport)` renvoie une chaîne à partir du résultat de
+`evaluate`. L'affichage ne lit pas un rapport externe, ne rouvre aucun fichier
+de preuve et ne relance ni appariement ni simulation. Il ne reproduit pas les
+chemins des fichiers sources.
+
+Un candidat peut satisfaire la demande sans qu'on puisse le sélectionner seul :
+plusieurs candidats sont conformes, ou un concurrent est encore indéterminé.
+Pour une coulisse ou un kit, les témoins sont indiqués par scénario, puis pour
+tous les scénarios ensemble, séparément par candidat. Une intersection vide
+ne démontre l'échec du réglage commun que si **chaque** réglage viole au moins
+une obligation dans au moins un scénario. Un réglage sans violation mais avec
+une obligation non démontrée reste indéterminé.
+
+Chaque cellule présente les violations, les obligations non démontrées, les
+réussites puis les critères facultatifs. Une observation retenue peut établir
+une violation : sa marge est alors négative. `≈` signale un arrondi d'affichage
+de la marge à huit chiffres significatifs ; les cibles et les observations
+gardent leur précision. Les options non retenues ne donnent aucune valeur
+choisie. Les supports cités (`S1`, `S2`…) renvoient à leur identifiant et aux
+indices dans `observations` ; deux copies ou reprises n'ajoutent pas de support.
+Pour les lignes sans choix, les décomptes sont complets mais la citation se
+limite aux trois premiers supports par rôle. Les détails restent dans le JSON.
+
+### Exemple reproductible : deux réglages de coulisse
+
+Le tableau synthétique suivant représente deux scénarios. La cible de drone
+est de 70 ± 1 Hz. Un réglage différent par scénario convient ; si la coulisse
+doit rester immobile, aucun des deux réglages ne convient.
+
+| Réglage | Scénario s | Scénario t |
+| --- | ---: | ---: |
+| x | 70 Hz | 79 Hz |
+| y | 80 Hz | 70 Hz |
+
+Bloc Python autonome depuis la racine du dépôt, sans calcul acoustique :
+
+```python
+import json
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from tools.configuration_evidence import digest, evaluate
+from tools.configuration_diagnostic import render_diagnostic
+
+v = "dcalc.configuration_evidence."
+model = dict(control_policy_id="p", model_id="m", protocol_id="pr", evidence_level="declared")
+pitch = dict(requirement_id="note", role="played_frequency", unit="Hz", target=70,
+             tolerance=1, tolerance_unit="Hz", hard=True, register_id="drone",
+             window_or_path_id="d", reference_window_id=None, **model)
+case = dict(schema=v+"request.v1", base_sha="1"*40, base_tree="2"*40, design="adjustable",
+            scenarios=["s", "t"], requirements=[pitch],
+            candidates=[dict(candidate_or_assembly_id="A", configurations=["x", "y"])])
+with TemporaryDirectory() as folder:
+    sources = []
+    for setting, scenario, hz in [("x", "s", 70), ("x", "t", 79), ("y", "s", 80), ("y", "t", 70)]:
+        scope = dict(candidate_or_assembly_id="A", configuration_id=setting,
+                     scenario_id=scenario, **model)
+        point = dict(kind="played_frequency", unit="Hz", value=hz, status="observed",
+                     register_id="drone", window_or_path_id="d", signal_id=digest(scope),
+                     start=0, stop=100, artifact_sha256=digest([scope, hz]), provenance="inferred")
+        table = dict(schema=v+"table.v1", producer_sha="3"*40, scope=scope, observations=[point])
+        data = json.dumps(table).encode()
+        path = Path(folder).resolve() / (setting+scenario+".json")
+        path.write_bytes(data)
+        sources.append(dict(kind="table", path=str(path), sha256=sha256(data).hexdigest(),
+                            scope=scope, producer_sha=table["producer_sha"]))
+    for mode, expected in [("per_scenario", "pass"), ("shared", "fail")]:
+        request = dict(case, quantifier=mode)
+        anchors = dict(schema=v+"anchors.v1", request_sha256=digest(request), sources=sources)
+        report = evaluate(request, anchors)
+        assert report["status"] == expected
+        print(render_diagnostic(report))
+```
+
+Si on omet la ligne `("x", "t", 79)` des données, remplacer dans la boucle
+`("shared", "fail")` par `("shared", "unresolved")`. Les témoins séparés
+restent `x` en `s` et `y` en `t`, mais il manque la preuve pour `x` en `t` :
+rien ne permet alors d'écarter `x` comme réglage commun.
 
 ## Demande v1 et portée
 
