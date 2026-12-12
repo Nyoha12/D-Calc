@@ -120,6 +120,47 @@ class ProfileReadout(NamedTuple):
     description: str
 
 
+class _ProfileSpan(NamedTuple):
+    kind: str
+    length_cm: float
+    inlet_cm: float
+    outlet_cm: float
+
+
+def _waist_description(spans: Sequence[_ProfileSpan]) -> str:
+    """Only describe the continuous, single-waist shape promised by the marker."""
+    bell = {
+        'flare_conical': 'conique',
+        'flare_exponential': 'exponentiel',
+        'flare_powerlaw': 'en loi de puissance',
+    }.get(spans[-1].kind)
+    body = spans[:-1] if bell else spans
+    kinds = [s.kind for s in body]
+    if kinds not in (['cone', 'cone'], ['cone', 'cylinder', 'cone']):
+        return ''
+    if any(left.outlet_cm != right.inlet_cm for left, right in zip(spans, spans[1:])):
+        return ''
+    if len(body) == 3 and body[1].inlet_cm != body[1].outlet_cm:
+        return ''
+    if bell and spans[-1].outlet_cm <= spans[-1].inlet_cm:
+        return ''
+    first = body[0]
+    if first.outlet_cm >= min(first.inlet_cm, body[-1].outlet_cm):
+        return ''
+
+    start = first.length_cm
+    width = body[1].length_cm if len(body) == 3 else 0.0
+    depth = first.inlet_cm - first.outlet_cm
+    description = (
+        f" — col à partir de {start:.12g} cm, centre à {start + width / 2:.12g} cm, "
+        f"largeur {width:.12g} cm, réduction du diamètre de {depth:.12g} cm par rapport à l’entrée"
+    )
+    if bell:
+        bell_start = sum(s.length_cm for s in body)
+        description += f", pavillon {bell} à partir de {bell_start:.12g} cm"
+    return description
+
+
 def profile_readout(result: Mapping[str, Any]) -> ProfileReadout | None:
     """Read the evaluated physical segments, never the genome or analysis mesh."""
     def field(obj, name, default=None):
@@ -129,6 +170,9 @@ def profile_readout(result: Mapping[str, Any]) -> ProfileReadout | None:
     if not isinstance(segments, (list, tuple)) or not segments:
         return None
 
+    metadata = field(result.get('design'), 'metadata')
+    marked = isinstance(metadata, Mapping) and metadata.get('waist_profile') is True
+    spans = []
     parts = []
     position = 0.0
     inlet = field(segments[0], 'd_in_cm')
@@ -159,6 +203,8 @@ def profile_readout(result: Mapping[str, Any]) -> ProfileReadout | None:
                 flare = f' {key}={value:.12g}'
         parts.append(f'{position:.12g}–{next_position:.12g} cm : Ø {start:.12g}→{end:.12g} cm, '
                      f'{kind}{flare}, {json.dumps(material, ensure_ascii=False)}')
+        if marked:
+            spans.append(_ProfileSpan(kind, length, start, end))
         position = next_position
 
     diameter, at = minimum
@@ -167,6 +213,8 @@ def profile_readout(result: Mapping[str, Any]) -> ProfileReadout | None:
         f"{position:.12g} cm ; {count} tronçon{'s' if count > 1 else ''} ; "
         f"Ø entrée/sortie {inlet:.12g}/{end:.12g} cm ; Ø min. {diameter:.12g} cm à {at:.12g} cm"
     )
+    if spans:
+        description += _waist_description(spans)
     return ProfileReadout(position, ' | '.join(parts), description)
 
 
