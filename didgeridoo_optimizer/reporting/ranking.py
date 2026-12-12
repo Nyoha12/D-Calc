@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
+from ..optimization.objectives import admissible_candidates
 from ..optimization.selector import FinalSelector
 
 
@@ -58,7 +59,7 @@ def diversity_key(candidate: Mapping[str, Any]) -> tuple[Any, ...]:
 
 def deduplicate(candidates: Sequence[Mapping[str, Any]], config: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
     best_by_key: dict[tuple[Any, ...], dict[str, Any]] = {}
-    for candidate in candidates:
+    for candidate in admissible_candidates(candidates, config):
         normalized = dict(candidate)
         key = diversity_key(normalized)
         current = best_by_key.get(key)

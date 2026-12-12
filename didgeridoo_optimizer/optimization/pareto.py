@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Mapping, Sequence
 
-from .objectives import active_objective_weights
+from .objectives import active_objective_weights, admissible_candidates, check_required_objectives
 
 
 class ParetoOptimizer:
@@ -16,6 +16,7 @@ class ParetoOptimizer:
         config: Mapping[str, Any] | None,
     ) -> dict[str, Any]:
         cfg = dict(config or {})
+        check_required_objectives(cfg)
         population = self.initialize_population(search_space, cfg)
         evaluated_history: list[dict[str, Any]] = []
         generations = max(1, int(dict(cfg.get("optimization", {}) or {}).get("generations", 1)))
@@ -40,7 +41,7 @@ class ParetoOptimizer:
             if not population:
                 break
 
-        final_front = self.pareto_front(evaluated_history)
+        final_front = self.pareto_front(evaluated_history, cfg)
         return {
             "evaluated": evaluated_history,
             "pareto_front": final_front,
@@ -93,7 +94,13 @@ class ParetoOptimizer:
         strictly_better = any(float(a_obj.get(key, 0.0)) > float(b_obj.get(key, 0.0)) for key in keys)
         return better_or_equal and strictly_better
 
-    def pareto_front(self, evaluated: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    def pareto_front(
+        self, evaluated: Sequence[Mapping[str, Any]], config: Mapping[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        eligible = admissible_candidates(evaluated, config)
+        return self._front([dict(item, valid=True) for item in eligible])
+
+    def _front(self, evaluated: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         front: list[dict[str, Any]] = []
         for candidate in evaluated:
             dominated = False
@@ -154,7 +161,8 @@ class ParetoOptimizer:
         return normalized
 
     def _rank_candidates(self, evaluated: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-        front = self.pareto_front(evaluated)
+        # Exploration may keep infeasible parents; only the published front is filtered.
+        front = self._front(evaluated)
         front_ids = {self._candidate_identity(candidate) for candidate in front}
         remaining = [dict(candidate) for candidate in evaluated if self._candidate_identity(candidate) not in front_ids]
         front_sorted = sorted(front, key=self._crowding_then_score, reverse=True)

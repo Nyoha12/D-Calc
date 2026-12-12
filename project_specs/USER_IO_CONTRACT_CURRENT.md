@@ -63,6 +63,48 @@ Scoring activation (sourced from `optimization/objectives.py`, `optimization/par
   not activate them. Hard constraints are separate: implemented `drone_f0` and
   `impedance_peaks` constraints use `enabled` plus `hard_constraint`, regardless of weight.
 
+### Mandatory objectives in the classic optimizer
+
+Check the CONFIG with `--dry-run` before starting the search. For example, the
+following **adds requirements**, not additional score weights:
+
+```yaml
+objectives:
+  drone_f0:
+    enabled: true
+    hard_constraint: true
+    weight: 0
+    target_range_hz: [68, 70]
+  impedance_peaks:
+    enabled: true
+    hard_constraint: true
+    weight: 0
+```
+
+| Enabled hard objective | Required evidence |
+| --- | --- |
+| `drone_f0` | Finite passive `f0_hz` in the inclusive, ordered pair of finite numbers `target_range_hz` (default 55–75 Hz). This is not a played pitch. |
+| `impedance_peaks` | At least one detected peak (`peak_count`); no per-peak amplitude, frequency or Q constraint. |
+| Any other name, even a recognized soft score such as `toot` | Not supported as a hard check. Dry-run returns `ok: false`, with the name in `errors`; a real run fails before output creation and evaluation. |
+
+Use YAML booleans, not strings. An unsupported requirement is never converted
+to a preference. A disabled objective is ignored. Fixed-design analysis
+(`--design`) remains a separate diagnostic: a completed calculation can export
+curves with `valid: false` for unmet or unverified requirements. That verdict
+does not establish physical impossibility.
+
+The optimizer requires an explicit positive boolean verdict without conflict
+and checks the required values before ranking or limiting the list. Rejected
+trials still count in `evaluated`; a failed refinement retires its earlier
+candidate. In JSON/YAML summaries a rejected nonfinite aggregate score is
+`null`, not a score of zero. If no eligible candidate remains, the completed
+run reports `no_admissible_candidate_in_batch`, `best_design: {}`,
+`top_20: []`, and CLI `best_design_id: null`. No new best-design bundle is
+written or referenced. Older files in a reused directory are not deleted:
+use the current `exports`. This outcome is limited to the evaluated batch
+and budget. A zero `keep_top_n_linear` yields `linear_retention_disabled`
+instead; `final_output_count: 0` suppresses the table, not a valid winner.
+
 Optimizer and fixed-design both call the legacy linear pipeline. No config switch
 in these routes activates ZK losses or Silva radiation. The separate diagnostic
 options are described in section 8 and [PRODUCT_MODEL_SPEC_CURRENT](PRODUCT_MODEL_SPEC_CURRENT.md).
@@ -96,7 +138,7 @@ This is a minimal compatibility policy for `dcalc.optimizer.config.v1`, not a fu
 | `OptimizerRunner` methods | Lower-level Python API for loading context, estimating runtime, running phases, finalizing, and exporting. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py` |
 | `python -m didgeridoo_optimizer.pipeline.run_optimizer --config <path>` | First stable user-facing CLI entry point for a full optimizer run from an explicit config path. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/tests/test_run_optimizer_cli.py` |
 | `--output-dir <path>` | Optional CLI override for the resolved output directory. The override is applied in memory and does not modify the config file. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/tests/test_run_optimizer_cli.py` |
-| `--dry-run` | Without DESIGN: reads config/schema, resolves paths, checks material/rules existence and warns on unknown objectives; it does not load/validate material records, generate geometry, calculate acoustics or create outputs. With DESIGN: additionally loads materials and validates design/analysis as described in section 8. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/pipeline/fixed_design.py` |
+| `--dry-run` | Without DESIGN: reads config/schema, resolves paths, checks material/rules existence, rejects unsupported mandatory objectives and warns on unknown objectives; it does not load/validate material records, generate geometry, calculate acoustics or create outputs. With DESIGN: additionally loads materials and validates design/analysis as described in section 8. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/pipeline/fixed_design.py` |
 | Full optimizer execution via CLI | Implemented through the CLI wrapper and exercised by a tiny full CLI smoke test that writes artifacts only in a temporary output directory. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/tests/test_run_optimizer_cli.py` |
 | Fixed-design CLI | Implemented via `--config <path> --design <path>`, with optional `--dry-run` and `--output-dir`; one linear evaluation only. Python adapter: `run_fixed_design(config_path, design_path, *, dry_run=False, output_dir_override=None)`. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/pipeline/fixed_design.py` |
 | CLI payload metadata | Optimizer CLI emits `schema_version: dcalc.optimizer.cli.v1` with `payload_type: dry_run` or `run_summary`. Fixed-design emits `schema_version: dcalc.fixed_design.result.v1` and `workflow: linear_fixed_design`, without optimizer `payload_type`. | sourced | `didgeridoo_optimizer/pipeline/run_optimizer.py`, `didgeridoo_optimizer/pipeline/fixed_design.py` |
@@ -104,7 +146,7 @@ This is a minimal compatibility policy for `dcalc.optimizer.config.v1`, not a fu
 
 Current contract coverage is specified by `test_run_optimizer_cli.py`,
 `test_fixed_design_input.py`, `test_fixed_design_cli.py`,
-`test_objective_activation.py`, `test_forced_response_cli.py` and
+`test_objective_activation.py`, `test_required_objectives.py`, `test_forced_response_cli.py` and
 `test_radiation_response.py` in `didgeridoo_optimizer/tests/`.
 This documentation update reads those tests; it does not report a new suite execution.
 
