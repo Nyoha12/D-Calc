@@ -1,5 +1,8 @@
 # MUSICAL-COMPARISON-01 — comparer plusieurs objectifs sur les mêmes observations
 
+Pour imposer des cibles différentes à plusieurs positions **du même candidat**,
+voir [POSITION-TARGETS-01](POSITION_TARGETS_01.md).
+
 Une demande de référence, deux documents existants, aucune simulation.
 Depuis la racine du dépôt, avec une demande et ses ancrages
 [CONFIGURATION-EVIDENCE-01](CONFIGURATION_EVIDENCE_01.md), par exemple :
