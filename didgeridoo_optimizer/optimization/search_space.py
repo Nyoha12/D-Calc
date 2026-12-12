@@ -181,13 +181,16 @@ class SearchSpace:
                 preferred, inherited = traits(parents[0])
                 options = [k for k in preferred if values[k] != preferred[k]]
                 options.extend(i for i, mid in enumerate(inherited) if mid != materials[i])
-                if options:
-                    key = rng.choice(options)
+                key = rng.choice(options) if options else None
+                if key is not None:
                     if isinstance(key, int):
                         inherited[key] = materials[key]
                     else:
                         preferred[key] = values[key]
-                values = profile.draw(rng, preferred=preferred)
+                if isinstance(key, str) and self.bounds.profile_key == "landmark_profile":
+                    values = profile.draw(rng, preferred=preferred, priority=key)
+                else:
+                    values = profile.draw(rng, preferred=preferred)
                 materials = inherited
 
         bodies, bell = profile.segments(values)

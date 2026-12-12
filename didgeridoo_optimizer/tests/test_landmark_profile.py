@@ -66,6 +66,15 @@ def test_projected_ranges_match_small_integer_domain_and_every_point_survives():
     ]:
         for key, column in zip(fields, zip(*rows)):
             assert p.ranges[key] == (min(column), max(column))
+            # Each individual target is feasible. Other coordinates inherited
+            # from an arbitrary parent may have to move to preserve it.
+            for target in sorted(set(column)):
+                inherited = p.draw(rng)
+                inherited[key] = target
+                actual = p.draw(rng, preferred=inherited, priority=key)
+                assert actual[key] == target
+                assert tuple(actual[k] for k in fields) in rows
+                assert p.read(*p.segments(actual)) == actual
         for row in rows:
             wanted = dict(zip(fields, row))
             values = p.draw(rng, preferred=wanted)

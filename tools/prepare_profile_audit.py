@@ -79,6 +79,8 @@ def prepare(result, config, request, waist, diameter_delta_mm, origin, output_di
                 stream.write((staged / filename).read_bytes())
     return dict(ok=True, job=str(destination / "job.json"), result_sha256=source["sha256"],
                 design_id=design["id"], waist=waist, selected=selected, geometry=plan["geometry"],
+                all_geometries_valid=all(g.get("issue") is None and g.get("profile_sha256")
+                                         for g in plan["geometry"]),
                 minimum_grid_cost=plan["minimum_grid_cost"], audit_executed=False)
 
 

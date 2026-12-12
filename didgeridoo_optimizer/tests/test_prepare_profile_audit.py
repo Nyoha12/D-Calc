@@ -127,6 +127,7 @@ def test_native_preflight_only_then_compare_all_three_physical_designs(result, t
     target = tmp_path / "prepared"
     response = prepare(result, CONFIG, REQUEST, 2, .2, ORIGIN, target)
     assert response["ok"] and not response["audit_executed"]
+    assert response["all_geometries_valid"]
     assert response["selected"]["fields"] == FIELDS
     assert result.read_bytes() == original
     assert {p.name for p in target.iterdir()} == {"design.json", "job.json"}
@@ -178,6 +179,13 @@ def test_never_fall_back_to_another_representation(result, tmp_path, bad):
     with pytest.raises(ValueError):
         prepare(result, CONFIG, REQUEST, 1, .2, ORIGIN, target)
     assert not target.exists()
+
+
+def test_job_readiness_is_distinct_from_scenario_feasibility(result, tmp_path):
+    response = prepare(result, CONFIG, REQUEST, 2, 40., ORIGIN, tmp_path / "job")
+    assert response["ok"] and not response["audit_executed"]
+    assert not response["all_geometries_valid"]
+    assert any(g["issue"] for g in response["geometry"])
 
 
 def test_real_cli_and_existing_directory_refusal(tmp_path, result):

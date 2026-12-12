@@ -150,6 +150,29 @@ def test_mixed_material_sampling_counts_constructions_separately(config, db):
     assert len({bore for bore, _ in keys}) >= 27
 
 
+def test_mutating_an_explicit_length_can_move_a_free_joint(config, db, monkeypatch):
+    cfg = fixed(config)
+    sections = cfg["geometry_constraints"]["landmark_profile"]["sections"]
+    sections[1]["end_cm"] = [25, 45]
+    sections[3]["length_cm"] = [20, 35]
+    space = SearchSpace(cfg, db)
+    profile = space.bounds.linked_profile
+    parent = space.sample_random()
+    old = parent["body_segments"][3]["length_cm"]
+    target = 20 if old != 20 else 35
+    key = "sections.3.length_cm"
+    draw = profile.draw
+    donor = draw(space.rng, preferred={key: target})
+    monkeypatch.setattr(profile, "draw", lambda rng, **kw: draw(rng, **kw) if kw.get("preferred") else donor)
+    choose = space.rng.choice
+    monkeypatch.setattr(space.rng, "choice", lambda options: key if key in options else choose(options))
+    child = space.mutate(parent)
+    body = child["body_segments"]
+    assert body[3]["length_cm"] == target
+    assert sum(s["length_cm"] for s in body[:4]) == 65
+    assert body[4:] == parent["body_segments"][4:]
+
+
 def test_invalid_local_move_does_not_get_silently_refitted(config, db):
     space = SearchSpace(fixed(config), db)
     g = space.sample_random()

@@ -78,6 +78,14 @@ def _project(nodes, gaps, name):
     return nodes, gaps
 
 
+def _pin(chain, index, value, *, gap=False):
+    """Project a feasible mutation before fitting the inherited coordinates."""
+    nodes, gaps = list(chain[0]), list(chain[1])
+    intervals = gaps if gap else nodes
+    intervals[index] = _meet(intervals[index], (value, value), "mutation")
+    return _project(nodes, gaps, "mutation")
+
+
 def _draw_chain(rng, edges, chain, targets, differences):
     """Keep compatible preferences even when only a late coordinate was given."""
     nodes, gaps = chain
@@ -208,7 +216,7 @@ class LandmarkProfile:
             values[self.flare_key] = flare
         return values
 
-    def draw(self, rng, *, edges=False, preferred=None):
+    def draw(self, rng, *, edges=False, preferred=None, priority=None):
         preferred = {} if preferred is None else preferred
         _keys(preferred, "preferred", (), self.ranges)
 
@@ -225,8 +233,24 @@ class LandmarkProfile:
             end.append(wish(key + "end_cm", self.axis))
             length.append(wish(key + "length_cm", self.axis))
             diameter.append(wish(key + "diameter_cm", self.bore))
-        x = _draw_chain(rng, edges, self.axial, end, length)
-        y = _draw_chain(rng, edges, self.diameters, diameter, [None] * len(length))
+        axial, diameters = self.axial, self.diameters
+        if priority is not None:
+            if priority not in preferred:
+                raise ValueError("A priority coordinate requires a preferred value")
+            if priority == _INLET:
+                diameters = _pin(diameters, 0, diameter[0])
+            else:
+                _, index, field = priority.split(".")
+                i = int(index)
+                if field == "length_cm":
+                    axial = _pin(axial, i, length[i], gap=True)
+                elif field == "end_cm":
+                    axial = _pin(axial, i+1, end[i+1])
+                elif field == "diameter_cm":
+                    diameters = _pin(diameters, i+1, diameter[i+1])
+                # The independent bell parameter is applied directly below.
+        x = _draw_chain(rng, edges, axial, end, length)
+        y = _draw_chain(rng, edges, diameters, diameter, [None] * len(length))
         flare = None
         if self.parameter:
             lo, hi = self.ranges[self.flare_key]
