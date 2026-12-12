@@ -33,6 +33,9 @@ Implemented:
 For position settings and insertion marks in millimetres, see the
 [workshop guide](project_specs/POSITION_MARKS_01.md) (`tools.position_sheet --workshop`).
 
+[Save and reopen a complete program](project_specs/POSITION_PROGRAM_01.md)
+with `python -m tools.position_sheet --program concert.json`.
+
 ## Current CLI / optimizer status
 
 Three workflows are implemented. The optimizer selects candidates, fixed-design
