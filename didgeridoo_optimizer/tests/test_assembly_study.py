@@ -57,7 +57,7 @@ def test_program_stop_is_only_for_an_explicit_joint_obligation(kit, tmp_path, ch
         spec['search']['stop_on_witness'] = False
     else:
         spec['comparisons'][0]['role'] = 'observe'
-    save(tmp_path / 'control.yaml', load('control'))
+    (tmp_path / 'control.yaml').write_bytes((PLANS / 'control.yaml').read_bytes())
     with pytest.raises(ValueError, match='witness_policy'):
         play.prepare(*kit, save(tmp_path / 'program.json', spec), output_dir=tmp_path / 'out')
     assert not (tmp_path / 'out').exists()

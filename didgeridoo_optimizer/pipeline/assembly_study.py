@@ -111,6 +111,9 @@ def read_audit(prepared, result_dir, *, selected=None):
         for key in ('origin', 'configurations'):
             if play._encode(selected[key]) != play._encode(manifest[key]):
                 raise ValueError('Origine, sélection ou montage différent pour les tolérances')
+        if (selected['sha256']['assembly.json'] != manifest['assembly_sha256']
+                or selected['sha256']['original_request.json'] != manifest['request_sha256']):
+            raise ValueError('Pièces ou demande différentes pour la sélection')
     result = read_sensitivity(play._source(result_dir), plan)
     fresh, current = assembly_tolerances._checked(prepared)
     if (played_search.digest(identity_plan(fresh)) != played_search.digest(identity_plan(plan))
