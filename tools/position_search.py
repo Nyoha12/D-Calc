@@ -122,7 +122,7 @@ def _scenario(name, cells, relations, observations):
                 cells=list(cells.values()), intervals=rows)
 
 
-def _candidate(request, candidate, plan, domain, observations):
+def _candidate(request, candidate, plan, domain, observations, observer=None):
     total = domain["total"]
     visited = min(plan["budget"], total)
     entries = {s["slot_id"]: s for s in plan["slots"]}
@@ -151,6 +151,8 @@ def _candidate(request, candidate, plan, domain, observations):
             scenarios.append(row)
             keep |= _record(separate[name], row["status"], visit)
         common = evidence["_and"]([s["status"] for s in scenarios])
+        if observer is not None:
+            observer.visit(candidate["candidate_or_assembly_id"], visit, assignment, scenarios, common)
         if _record(shared, common, visit) or keep:
             example = dict(visit=visit, assignment=assignment, status=common, scenarios=scenarios)
             size += len(evidence["encode"](example))
@@ -179,11 +181,20 @@ def _candidate(request, candidate, plan, domain, observations):
 def search_positions(request, anchors, *, slots, targets=(), locks=(), intervals=(),
                      reuse_sources=False, a4_hz=None, budget=_DEFAULT):
     """Chercher sans simulation. Le budget borne les injections visitées par candidat."""
+    return _search(request, anchors, slots=slots, targets=targets, locks=locks, intervals=intervals,
+                   reuse_sources=reuse_sources, a4_hz=a4_hz, budget=budget)
+
+
+def _search(request, anchors, *, slots, targets, locks, intervals, reuse_sources, a4_hz, budget,
+            observer=None):
+    """Point d'observation interne : plan validé puis visites, sans filtrer les exemples."""
     if reuse_sources is not True:
         raise ValueError("réutilisation explicite des sources requise")
     try:
         request = comparison._document(request)
         plan, domains = _plan(request, slots, targets, locks, intervals, a4_hz, budget)
+        if observer is not None:
+            observer.prepare(request, plan, domains)
     except comparison._ERRORS as exc:
         if type(exc) is ValueError:
             raise
@@ -205,7 +216,7 @@ def search_positions(request, anchors, *, slots, targets=(), locks=(), intervals
     size = len(evidence["encode"](result))
     cart._output_size(size)
     for candidate, domain in zip(request["candidates"], domains, strict=True):
-        row = _candidate(request, candidate, plan, domain, observations)
+        row = _candidate(request, candidate, plan, domain, observations, observer)
         size += len(evidence["encode"](row))
         cart._output_size(size)
         candidates.append(row)
@@ -334,9 +345,8 @@ def _budget(value):
     return int(value)
 
 
-def main(argv=None):
-    parser = comparison._Parser(prog="python -m tools.position_search", allow_abbrev=False,
-                                description="Chercher des positions distinctes pour des rôles musicaux.")
+def _parser(prog, description):
+    parser = comparison._Parser(prog=prog, allow_abbrev=False, description=description)
     parser.add_argument("--request", required=True, action=music._Once, type=Path,
                         help="demande T13 existante")
     parser.add_argument("--anchors", required=True, action=music._Once, type=Path,
@@ -360,6 +370,12 @@ def main(argv=None):
     for mode, help_text in (("text", "synthèse française (défaut)"), ("json", "rapport détaillé")):
         modes.add_argument("--" + mode, dest="mode", action=music._Once, nargs=0,
                            const=mode, help=help_text)
+    return parser
+
+
+def main(argv=None):
+    parser = _parser("python -m tools.position_search",
+                     "Chercher des positions distinctes pour des rôles musicaux.")
     args = parser.parse_args(argv)
     try:
         result = search_positions(comparison._load(args.request), comparison._load(args.anchors),

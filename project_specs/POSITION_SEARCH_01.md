@@ -18,7 +18,9 @@ Lire d'abord les lignes **Témoin** du candidat conforme : elles donnent
 les positions à utiliser. Pour réserver la position `longue` au rôle `bas`,
 ajouter `--lock bas longue`. Pour **vérifier une carte imposée** plutôt
 que chercher où jouer, voir [T17](POSITION_TARGETS_01.md) et
-[T18](POSITION_INTERVALS_01.md).
+[T18](POSITION_INTERVALS_01.md). Pour départager les solutions conformes
+selon la justesse des notes, des toots ou de leurs intervalles, voir
+[les priorités musicales T20](POSITION_PRIORITIES_01.md).
 
 ## Décrire le besoin
 
