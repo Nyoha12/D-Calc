@@ -12,6 +12,9 @@ Depuis la racine, avec une demande et ses ancrages de confiance
 python -B -m tools.position_intervals --request demande.json --anchors ancrages.json --reuse-sources --position longue --position courte --target courte ton 105Hz 1Hz --target courte aigu 2/1@d 5c --interval quinte longue courte ton 3/2 5c hard --interval tierce longue courte aigu 6/5 0.01r optional
 ```
 
+Pour chercher les positions qui satisfont les notes, les toots et les
+intervalles demandés, voir [POSITION-SEARCH-01](POSITION_SEARCH_01.md).
+
 ## Saisir une relation
 
 Les options et obligations de [POSITION-TARGETS-01](POSITION_TARGETS_01.md)
