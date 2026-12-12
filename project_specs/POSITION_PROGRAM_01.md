@@ -10,7 +10,9 @@ python -m tools.position_sheet --program concert.json
 Ajouter `--summary` pour voir **ce qui était demandé** avant les réglages :
 rôles, positions imposées, bourdon et toots, tolérances, intervalles, ordre
 des préférences, limite de recherche et liens de montage. Choisir `--json`
-à la place pour les preuves détaillées. Sans option supplémentaire, on
+à la place pour les preuves détaillées ou `--html fiche.html` pour ouvrir
+ensuite la [fiche graphique autonome](POSITION_VIEW_01.md) dans un navigateur.
+Sans option supplémentaire, on
 retrouve exactement le texte de la fiche ou de l’atelier enregistré.
 
 ## Enregistrer une première fois
@@ -98,6 +100,7 @@ assert [m["deployed_length_mm"] for m in report["marks"]] == [730, 530]
 print(subprocess.check_output([*again, "--summary"]).decode("utf8"))
 print(f'python -m tools.position_sheet --program "{concert}"')
 print(f'python -m tools.position_sheet --program "{concert}" --summary')
+print(f'python -m tools.position_sheet --program "{concert}" --html "{root / "fiche.html"}"')
 ```
 
 ## Que se passe-t-il à la réouverture ?
@@ -115,7 +118,7 @@ synthèse rappelle les objectifs même en l’absence de témoin complet.
 | Changer une cible, un verrou, un rang ou compléter les repères | Reprendre la commande initiale, modifier les options et choisir un nouveau nom avec `--save-program`. Aucun remplacement à la volée avec `--program`. |
 | Documents introuvables ou modifiés | Remettre les originaux à leur emplacement. Si le changement était voulu, contrôler les nouvelles preuves avant de créer un autre programme. |
 | Résultat différent | Vérifier les assemblages, les preuves et la version de D-Calc. Le programme ne remplace jamais ses références en silence. |
-| Conflit d’options | `--program FICHIER` s’utilise seul ou avec un seul mode parmi `--summary`, `--text` et `--json`. |
+| Conflit d’options | `--program FICHIER` s’utilise seul ou avec un seul mode parmi `--summary`, `--text`, `--json` et `--html FICHIER.html`. |
 
 Les chemins de la demande, des ancrages, des assemblages liés directement
 et du fichier de liens sont enregistrés relativement au programme quand
