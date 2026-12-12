@@ -58,7 +58,7 @@ def _section(segment, index, position, last):
                 math.isclose(start_pos, position, rel_tol=1e-12) and
                 math.isclose(end_pos, end, rel_tol=1e-12)):
             raise ValueError(f"segments.{index}: positions incompatibles avec les longueurs")
-    return inlet, outlet, end
+    return inlet, outlet, length, end
 
 
 def profile_waists(segments):
@@ -72,19 +72,23 @@ def profile_waists(segments):
     result = []
     position = 0.
     previous = pending = None
+    plateau = []
     for i, segment in enumerate(segments):
-        inlet, outlet, end = _section(segment, i, position, i == len(segments) - 1)
+        inlet, outlet, length, end = _section(segment, i, position, i == len(segments) - 1)
         if previous is not None and inlet != previous:
             raise ValueError(f"segments.{i}: raccord discontinu")
         if outlet < inlet:
+            plateau.clear()
             pending = dict(start_cm=end, width_cm=0., diameter_cm=outlet,
                            fields=[f"segments.{i}.d_out_cm"])
         elif pending is not None:
             pending["fields"].append(f"segments.{i}.d_in_cm")
             if outlet == inlet:
                 pending["fields"].append(f"segments.{i}.d_out_cm")
-                pending["width_cm"] = end - pending["start_cm"]
+                plateau.append(length)
             else:
+                # Subtracting two rounded positions can distort a locked width.
+                pending["width_cm"] = math.fsum(plateau)
                 result.append(pending)
                 pending = None
         previous, position = outlet, end

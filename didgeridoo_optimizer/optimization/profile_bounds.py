@@ -49,8 +49,9 @@ class ProfileBounds:
     """Precompute attainable counts and diameter grid intervals, not a Cartesian grid."""
 
     def __init__(self, config: Mapping[str, Any]):
-        if "waist_profile" in config:
-            raise ValueError("place waist_profile under geometry_constraints")
+        for name in ("waist_profile", "landmark_profile"):
+            if name in config:
+                raise ValueError(f"place {name} under geometry_constraints")
         geometry = _section(config, "geometry_constraints")
         body = _section(geometry, "body_segments")
         diameter = _section(geometry, "diameter_cm")
@@ -125,12 +126,21 @@ class ProfileBounds:
         if not self.layouts:
             raise ValueError("geometry_constraints.total_length_cm: no feasible body_segments / bell lengths")
 
-        self.waist = None
-        if "waist_profile" in geometry:
+        self.waist = self.linked_profile = self.profile_key = None
+        if "landmark_profile" in geometry:
+            if "waist_profile" in geometry:
+                raise ValueError("choose either landmark_profile or waist_profile")
+            from .landmark_profile import LandmarkProfile
+
+            self.profile_key = "landmark_profile"
+            self.linked_profile = LandmarkProfile(geometry[self.profile_key], self)
+        elif "waist_profile" in geometry:
             from .waist_profile import WaistProfile
 
-            self.waist = WaistProfile(geometry["waist_profile"], self)
-            self.layouts = [self.waist.layout]
+            self.profile_key = "waist_profile"
+            self.waist = self.linked_profile = WaistProfile(geometry[self.profile_key], self)
+        if self.linked_profile is not None:
+            self.layouts = [self.linked_profile.layout]
 
     @staticmethod
     def _endpoint(n, local, extra, threshold):

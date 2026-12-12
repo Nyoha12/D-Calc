@@ -18,14 +18,18 @@ def search_plan(config: Mapping[str, Any]) -> dict[str, Any]:
 
     plan = dict(linear_plan(config), diversify_profiles=diversify_profiles(config))
     geometry = config.get("geometry_constraints", {})
-    if "waist_profile" in geometry:
+    if "waist_profile" in geometry or "landmark_profile" in geometry:
         from .profile_bounds import ProfileBounds
 
-        raw = geometry["waist_profile"]
-        waist = ProfileBounds(config).waist
-        bell = raw.get("bell", {})
+        bounds = ProfileBounds(config)
+        profile = bounds.linked_profile
+        if bounds.waist is not None:
+            details = dict(bell_kind=geometry["waist_profile"].get("bell", {}).get("kind"))
+        else:
+            details = dict(axial_step_cm=profile.axial_step_cm, sections=list(profile.kinds),
+                           bell_kind=profile.kinds[-1] if profile.layout[1] else None)
         locked, ranges = {}, {}
-        for key, (lo, hi) in waist.ranges.items():
+        for key, (lo, hi) in profile.ranges.items():
             if key.startswith("bell_"):
                 key = "bell." + key[5:]
             elif key in ("power", "flare_parameter"):
@@ -34,8 +38,8 @@ def search_plan(config: Mapping[str, Any]) -> dict[str, Any]:
                 locked[key] = lo
             else:
                 ranges[key] = [lo, hi]
-        plan["waist_profile"] = dict(body_segments=waist.layout[0], bell_kind=bell.get("kind"),
-                                     locked=locked, ranges=ranges)
+        plan[bounds.profile_key] = dict(body_segments=profile.layout[0], locked=locked,
+                                        ranges=ranges, **details)
     mode = (config.get("optimization") or {}).get("search_mode", "classic")
     if mode == "classic":
         return plan

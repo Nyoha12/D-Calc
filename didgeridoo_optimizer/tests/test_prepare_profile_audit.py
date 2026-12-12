@@ -57,6 +57,13 @@ def test_same_diameter_two_independent_minima():
     assert profile_waists(design.as_dict()["segments"]) == expected
 
 
+def test_plateau_keeps_its_physical_width_after_a_fractional_start():
+    parts = _design().segments
+    parts[0].length_cm = 29.8
+    parts.insert(1, Segment("cylinder", 5., 3.1, 3.1, "pvc_pressure"))
+    assert profile_waists(parts)[0]["width_cm"] == 5.
+
+
 def test_only_interior_minima_and_only_last_fall_before_a_rise():
     parts = _design().segments
     assert not profile_waists(parts[:1])

@@ -5,6 +5,10 @@ Il ne recherche aucune géométrie, ne réaccorde pas les commandes, ne répare 
 une contradiction et ne lance ni fit ni simulation jouée. Il est indépendant
 des opérations JOINT-DIRECTIONS et FIT-ADAPT.
 
+Pour préparer un audit local du diamètre d’un col à partir d’un résultat de
+l’optimiseur, voir le [parcours à deux cols](LANDMARK_PROFILE_01.md).
+Le préparateur relie les champs physiques de ce col avant le prévol natif.
+
 ## Utilisation
 
 ```bash
