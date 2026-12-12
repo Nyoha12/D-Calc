@@ -3,8 +3,19 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping, Sequence
 
-from .objectives import active_objective_weights
+from .objectives import active_objective_weights, admissible_candidates
 from .pareto import ParetoOptimizer
+
+
+def candidate_identity(candidate: Mapping[str, Any]) -> tuple[str, str]:
+    """Use the same identity for deduplication and progressive replacements."""
+    genome = dict(candidate.get("genome") or {})
+    result = dict(candidate.get("result", candidate) or {})
+    design = result.get("design")
+    metadata = design.get("metadata") if isinstance(design, Mapping) else getattr(design, "metadata", None)
+    topology = genome.get("topology", (metadata or {}).get("topology", "candidate"))
+    identifier = genome.get("id", result.get("design_id", candidate.get("design_id", "candidate")))
+    return str(identifier), str(topology)
 
 
 class FinalSelector:
@@ -20,8 +31,8 @@ class FinalSelector:
         config: Mapping[str, Any] | None,
     ) -> list[dict[str, Any]]:
         cfg = dict(config or {})
-        normalized_candidates = [self._coerce_candidate(candidate, cfg) for candidate in candidates]
-        normalized_candidates = [candidate for candidate in normalized_candidates if candidate]
+        eligible = admissible_candidates(candidates, cfg)
+        normalized_candidates = [self._coerce_candidate(candidate, cfg) for candidate in eligible]
         normalized_candidates = self._deduplicate(normalized_candidates)
         if not normalized_candidates:
             return []
@@ -33,10 +44,10 @@ class FinalSelector:
             key_fn = self._minimax_score
         else:
             front = ParetoOptimizer().pareto_front(normalized_candidates)
-            front_ids = {self._candidate_identity(candidate) for candidate in front}
+            front_ids = {candidate_identity(candidate) for candidate in front}
             ranked_front = sorted(front, key=lambda item: self._knee_score(item, front), reverse=True)
             ranked_rest = sorted(
-                [candidate for candidate in normalized_candidates if self._candidate_identity(candidate) not in front_ids],
+                [candidate for candidate in normalized_candidates if candidate_identity(candidate) not in front_ids],
                 key=self._weighted_sum_score,
                 reverse=True,
             )
@@ -127,20 +138,10 @@ class FinalSelector:
         normalized = dict(candidate.get("normalized_objectives", {}) or {})
         return [float(normalized.get(name, 0.0)) for name in objective_names]
 
-    def _candidate_identity(self, candidate: Mapping[str, Any]) -> tuple[str, str]:
-        genome = dict(candidate.get("genome", {}) or {})
-        result = dict(candidate.get("result", {}) or {})
-        design = result.get("design")
-        if isinstance(design, Mapping):
-            topology = str(genome.get("topology", dict(design.get("metadata", {}) or {}).get("topology", "candidate")))
-        else:
-            topology = str(genome.get("topology", getattr(getattr(design, "metadata", {}), "get", lambda *_: "candidate")("topology", "candidate")))
-        return (str(genome.get("id", result.get("design_id", "candidate"))), topology)
-
     def _deduplicate(self, candidates: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         best_by_id: dict[tuple[str, str], dict[str, Any]] = {}
         for candidate in candidates:
-            key = self._candidate_identity(candidate)
+            key = candidate_identity(candidate)
             current = best_by_id.get(key)
             if current is None or float(candidate.get("aggregate_score", 0.0)) > float(current.get("aggregate_score", 0.0)):
                 best_by_id[key] = dict(candidate)

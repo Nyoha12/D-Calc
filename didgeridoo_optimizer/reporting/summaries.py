@@ -180,6 +180,15 @@ def summarize_post_run_interpretation(
                 *_model_validity_output_lines(features),
                 f"- warnings : {_list_summary(warnings)}",
             ]
+        ) if best else "\n".join(
+            [
+                "Aucun candidat sélectionné",
+                ("- La conservation après l’étape linéaire est désactivée (keep_top_n_linear)."
+                 if "linear_retention_disabled" in warnings else
+                 "- Aucun candidat admissible trouvé dans le lot retenu avec ce budget."),
+                "- Cette absence de sélection ne démontre pas une impossibilité physique.",
+                f"- warnings : {_list_summary(warnings)}",
+            ]
         ),
         "\n".join(
             [
@@ -210,7 +219,7 @@ def summarize_post_run_interpretation(
                 (
                     "- top20_scores.csv peut être consulté pour comparer des compromis calculés "
                     f"({top_20_count} candidat(s) dans le payload courant)."
-                ),
+                ) if top_20_count else "- Aucun candidat dans le tableau de cette exécution.",
                 "- Ce fichier ne choisit pas automatiquement une meilleure alternative physique.",
             ]
         ),

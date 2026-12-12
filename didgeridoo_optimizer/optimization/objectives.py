@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import Any, Mapping
+import math
+from numbers import Real
+from typing import Any, Mapping, Sequence
 
 from ..geometry.models import Design
 
@@ -135,21 +137,72 @@ def score_objectives(features: Mapping[str, Any], design: Design, config: Mappin
     return scores
 
 
+def _finite_number(value: Any) -> bool:
+    try:
+        return isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def required_objective_errors(config: Mapping[str, Any] | None) -> list[str]:
+    """The classic optimizer has two checks, independent of score weights."""
+    errors = []
+    for name, cfg in ((config or {}).get("objectives") or {}).items():
+        if not cfg or cfg.get("enabled", False) is False or cfg.get("hard_constraint", False) is False:
+            continue
+        if cfg["enabled"] is not True or cfg["hard_constraint"] is not True:
+            errors.append(f"{name}: enabled and hard_constraint must be booleans")
+        elif name == "drone_f0":
+            bounds = cfg.get("target_range_hz", [55.0, 75.0])
+            if not (isinstance(bounds, (list, tuple)) and len(bounds) == 2
+                    and all(_finite_number(v) for v in bounds) and bounds[0] <= bounds[1]):
+                errors.append("drone_f0: hard_constraint requires a finite ordered target_range_hz [min, max]")
+        elif name != "impedance_peaks":
+            errors.append(f"{name}: unsupported hard_constraint in the classic optimizer")
+    return errors
+
+
+def check_required_objectives(config: Mapping[str, Any] | None) -> None:
+    errors = required_objective_errors(config)
+    if errors:
+        raise ValueError("; ".join(errors))
+
+
 def hard_constraints_ok(features: Mapping[str, Any], design: Design, config: Mapping[str, Any] | None) -> bool:
-    objectives = dict((config or {}).get("objectives", {}) or {})
-    for name, objective_cfg in objectives.items():
-        cfg = dict(objective_cfg or {})
-        if not bool(cfg.get("enabled", False)) or not bool(cfg.get("hard_constraint", False)):
+    # A supplied design can still be analysed, but missing checks do not pass.
+    if required_objective_errors(config):
+        return False
+    for name, cfg in ((config or {}).get("objectives") or {}).items():
+        if not cfg or not cfg.get("enabled") or not cfg.get("hard_constraint"):
             continue
         if name == "drone_f0":
             f0 = features.get("f0_hz")
-            lo, hi = [float(v) for v in cfg.get("target_range_hz", [55.0, 75.0])]
-            if f0 is None or not (lo <= float(f0) <= hi):
+            lo, hi = cfg.get("target_range_hz", [55.0, 75.0])
+            if not _finite_number(f0) or not lo <= f0 <= hi:
                 return False
         elif name == "impedance_peaks":
-            if int(features.get("peak_count", 0)) <= 0:
+            count = features.get("peak_count")
+            if not _finite_number(count) or count < 1 or int(count) != count:
                 return False
     return True
+
+
+def admissible(candidate: Mapping[str, Any], config: Mapping[str, Any] | None) -> bool:
+    """Reject missing or conflicting verdicts before coercion, quotas and deduplication."""
+    result = candidate.get("result", candidate)
+    if not isinstance(result, Mapping):
+        return False
+    if "valid" not in candidate and "valid" not in result:
+        return False
+    if candidate.get("valid", True) is not True or result.get("valid", True) is not True:
+        return False
+    features = result.get("features", {})
+    return isinstance(features, Mapping) and hard_constraints_ok(features, result.get("design"), config)
+
+
+def admissible_candidates(candidates: Sequence[Mapping[str, Any]], config: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
+    check_required_objectives(config)
+    return [candidate for candidate in candidates if admissible(candidate, config)]
 
 
 def penalties(design: Design, features: Mapping[str, Any], config: Mapping[str, Any] | None) -> dict[str, float]:

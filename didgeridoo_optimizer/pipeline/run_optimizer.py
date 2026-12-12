@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import sys
 import time
 from collections.abc import Mapping as MappingABC
@@ -21,6 +22,13 @@ from ..optimization import (
     aggregate_score,
     objective_config_warnings,
 )
+from ..optimization.objectives import (
+    admissible,
+    admissible_candidates,
+    check_required_objectives,
+    required_objective_errors,
+)
+from ..optimization.selector import candidate_identity
 from ..reporting.export import (
     export_best_design_bundle,
     export_csv_scores,
@@ -48,6 +56,7 @@ class OptimizerRunner:
         config_file, config = self._load_config_file(config_path)
         config = self._apply_output_dir_override(config, output_dir_override)
 
+        check_required_objectives(config)
         config_schema = self._config_schema_metadata(config)
         materials_cfg = self._config_section(config, "materials")
         materials_path = self._resolve_path(config_file, materials_cfg.get("database_file", "materials_base_v1.yaml"))
@@ -86,6 +95,7 @@ class OptimizerRunner:
         return estimator.combined_estimate(config, linear_pipeline)
 
     def run_linear_phase(self, config: Mapping[str, Any], context: Mapping[str, Any]) -> dict[str, Any]:
+        check_required_objectives(config)
         search_space: SearchSpace = context["search_space"]
         pareto: ParetoOptimizer = context["pareto"]
         linear_pipeline: LinearEvaluationPipeline = context["linear_pipeline"]
@@ -115,10 +125,10 @@ class OptimizerRunner:
         robustness_pipeline: RobustnessPipeline = context["robustness_pipeline"]
         materials = context["material_db"]
         top_n = int(dict((config or {}).get("optimization", {}) or {}).get("top_n_for_robustness", len(ranked_linear)))
-        selected = list(ranked_linear[: max(0, top_n)])
+        selected = admissible_candidates(ranked_linear, config)[: max(0, top_n)]
         updated_candidates: list[dict[str, Any]] = []
         for candidate in selected:
-            robust_result = robustness_pipeline.evaluate(candidate["result"], config, materials)
+            robust_result = robustness_pipeline.evaluate(candidate.get("result", candidate), config, materials)
             robust_result = self._refresh_aggregate_score(robust_result, config)
             updated_candidates.append(self._candidate_with_updated_result(candidate, robust_result, config))
         ranked = rank(updated_candidates, config)
@@ -141,10 +151,10 @@ class OptimizerRunner:
             return {"selected_count": 0, "evaluated": [], "ranked": []}
 
         top_n = int(nonlinear_cfg.get("run_only_for_top_n", dict((config or {}).get("optimization", {}) or {}).get("top_n_for_nonlinear", len(ranked_robust))))
-        selected = list(ranked_robust[: max(0, top_n)])
+        selected = admissible_candidates(ranked_robust, config)[: max(0, top_n)]
         updated_candidates: list[dict[str, Any]] = []
         for candidate in selected:
-            nonlinear_result = nonlinear_pipeline.evaluate(candidate["result"], config, materials_path)
+            nonlinear_result = nonlinear_pipeline.evaluate(candidate.get("result", candidate), config, materials_path)
             nonlinear_result = self._refresh_aggregate_score(nonlinear_result, config)
             updated_candidates.append(self._candidate_with_updated_result(candidate, nonlinear_result, config))
         ranked = rank(updated_candidates, config)
@@ -166,9 +176,7 @@ class OptimizerRunner:
         runtime_wall_started: float | None = None,
     ) -> dict[str, Any]:
         merged_candidates = self._merge_progressive_candidates(
-            linear_results.get("ranked", []),
-            robust_results.get("ranked", []),
-            nonlinear_results.get("ranked", []),
+            config, linear_results, robust_results, nonlinear_results,
         )
         ranked_final = rank(merged_candidates, config)
         selector: FinalSelector = context["selector"]
@@ -178,6 +186,9 @@ class OptimizerRunner:
         top_n = selector.rank_top_n(ranked_final, final_output_count, selector_method, config)
         ranked_top_n = rank(top_n, config)
         warnings = self._collect_warnings(runtime_info, best_candidate, config)
+        if not best_candidate:
+            keep = int((config.get("optimization") or {}).get("keep_top_n_linear", 1))
+            warnings.append("linear_retention_disabled" if keep <= 0 else "no_admissible_candidate_in_batch")
         exports, runtime_wall_seconds = self._export_results(
             config,
             context,
@@ -219,7 +230,9 @@ class OptimizerRunner:
         runtime_info = self.estimate_runtime(config, context["linear_pipeline"], context)
         linear_results = self.run_linear_phase(config, context)
         robust_results = self.run_robustness_phase(linear_results.get("ranked", []), config, context)
-        nonlinear_source = robust_results.get("ranked", []) or linear_results.get("ranked", [])
+        nonlinear_source = robust_results.get("ranked", [])
+        if not nonlinear_source and not robust_results.get("evaluated"):
+            nonlinear_source = linear_results.get("ranked", [])
         nonlinear_results = self.run_nonlinear_phase(nonlinear_source, config, context)
         runtime_actual_seconds = time.perf_counter() - started
         return self.finalize(
@@ -250,7 +263,7 @@ class OptimizerRunner:
 
         output_dir = self._resolve_output_dir(config_file, config, create=False)
 
-        errors: list[str] = []
+        errors = required_objective_errors(config)
         warnings: list[str] = objective_config_warnings(config)
         if not materials_exists:
             errors.append(f"Material database not found: {materials_path}")
@@ -367,7 +380,7 @@ class OptimizerRunner:
         out = dict(candidate)
         out["result"] = dict(result)
         out["aggregate_score"] = float(result.get("aggregate_score", out.get("aggregate_score", float("-inf"))))
-        out["valid"] = bool(result.get("valid", out.get("valid", False)))
+        out["valid"] = admissible(result, config)
         objective_scores = dict(result.get("objective_scores", {}) or {})
         active_weights = active_objective_weights(config)
         out["normalized_objectives"] = {
@@ -392,18 +405,24 @@ class OptimizerRunner:
         )
         return refreshed
 
-    def _merge_progressive_candidates(self, *candidate_groups: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-        merged: dict[str, dict[str, Any]] = {}
-        for group in candidate_groups:
-            for candidate in group:
-                key = self._candidate_key(candidate)
-                merged[key] = dict(candidate)
+    def _merge_progressive_candidates(
+        self, config: Mapping[str, Any], linear: Mapping[str, Any], *refinements: Mapping[str, Any],
+    ) -> list[Mapping[str, Any]]:
+        # Within a phase, filter before deduplication. Across phases a failed
+        # re-evaluation must also retire the earlier result, even if not ranked.
+        merged = {candidate_identity(c): c for c in admissible_candidates(linear.get("ranked", []), config)}
+        for phase in refinements:
+            ranked = phase.get("ranked", [])
+            rejected = {candidate_identity(c) for c in (*phase.get("evaluated", ()), *ranked)
+                        if not admissible(c, config)}
+            # A diagnostic without a topology can invalidate an earlier version by ID.
+            missing_topology = {name for name, topology in rejected if topology == "candidate"}
+            for key in list(merged):
+                if key in rejected or key[0] in missing_topology:
+                    del merged[key]
+            for candidate in admissible_candidates(ranked, config):
+                merged[candidate_identity(candidate)] = candidate
         return list(merged.values())
-
-    def _candidate_key(self, candidate: Mapping[str, Any]) -> str:
-        genome = dict(candidate.get("genome", {}) or {})
-        result = dict(candidate.get("result", {}) or {})
-        return str(genome.get("id") or result.get("design_id") or id(candidate))
 
     def _export_results(
         self,
@@ -522,13 +541,13 @@ class OptimizerRunner:
 
     def _lighten_results(self, value: Any) -> Any:
         if isinstance(value, Mapping):
-            if {"freq_hz", "zin", "zin_mag"} & set(value.keys()):
-                reduced = dict(value)
-                reduced.pop("zin", None)
-                reduced.pop("zin_mag", None)
-                reduced.pop("freq_hz", None)
-                return {k: self._lighten_results(v) for k, v in reduced.items()}
-            return {k: self._lighten_results(v) for k, v in value.items()}
+            reduced = {k: self._lighten_results(v) for k, v in value.items()
+                       if k not in {"freq_hz", "zin", "zin_mag"}}
+            # Geometry rejections retain their -inf sentinel in memory only.
+            score = reduced.get("aggregate_score")
+            if reduced.get("valid") is False and isinstance(score, float) and not math.isfinite(score):
+                reduced["aggregate_score"] = None
+            return reduced
         if isinstance(value, (list, tuple)):
             return [self._lighten_results(item) for item in value]
         return value
