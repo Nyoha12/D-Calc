@@ -124,6 +124,42 @@ def admit_starts(raw, base, contract, inputs):
     return dict(initial=initial, selected=([initial] if spec['include_initial'] else [])+profiles)
 
 
+def _assembly_fit_mesh_bound(contract, h):
+    """Bound a single generated design at the fine fit spacing in centimetres."""
+    physical = contract._assembly
+    stock = contract.base['pieces']
+    mounts = []
+    if any(b['kind'] == 'interchangeable' for b in contract.base['blocks']):
+        # Catalogue choices can resize stock and reverse a slide, never remount it.
+        for cid in physical.configurations:
+            mounted = physical.component_ids(cid)
+            parts = sum(1 if stock[pid]['kind'] == 'tube' else len(stock[pid]['segments'])
+                        for pid in mounted)
+            mounts.append((mounted, parts))
+    else:
+        # Keep the historical non-kit margin. Even at q=0 the inner segment's
+        # two-cell margin covers both cylindrical roundings if q grows later.
+        parts = sum(len(physical.generate(cid)['design'].segments) for cid in physical.configurations)
+        mounts.append((list(stock), parts))
+    worst = 0
+    for alt in contract.catalogue:
+        possible = copy.deepcopy(alt['base'])
+        for v in contract.variables + contract.derived:
+            for field in v.get('fields', [v.get('field')]):
+                set_field(possible, field, v['high'])
+        # Always include both full stock tubes, even one hidden at q=0.
+        lengths = {}
+        for pid, piece in possible['pieces'].items():
+            lengths[pid] = (assembly.quantity_length(piece['length']) if piece['kind'] == 'tube' else
+                            sum(assembly.quantity_length(s['length']) for s in piece['segments']))*100
+        for mounted, parts in mounts:
+            length_cm = 0.
+            for pid in mounted:
+                length_cm += lengths[pid]
+            worst = max(worst, math.ceil(length_cm/h) + 2*parts)
+    return worst
+
+
 def load_inputs(job_path):
     """Pure plan/preflight: no TMM, fit, eigensolve, simulation or destination."""
     report.verify_sources(LOADED_SOURCES)
@@ -136,30 +172,22 @@ def load_inputs(job_path):
     inputs = {'job': job_source}
     for name, path in paths.items():
         _, inputs[name] = _source(path)
+    h = raw['fit']['h_cm']/2
     if kind=='fixed':
         contract, native_plan = fixed.load_inputs(paths['config'], paths['design'], paths['request'])
         configurations = ['nominal']; alternatives = ['nominal']
-        initial_designs = [contract.generate(contract.initial)]
-        max_length_cm = sum(s.length_cm for s in initial_designs[0].segments)
+        segments = contract.generate(contract.initial).segments
+        max_length_cm = sum(s.length_cm for s in segments)
         for v in contract.variables+contract.derived:
             for f in v.get('fields', [v.get('field')]):
                 if f.endswith('.length_cm'):
-                    max_length_cm += v['high']*100-initial_designs[0].segments[int(f.split('.')[1])].length_cm
+                    max_length_cm += v['high']*100-segments[int(f.split('.')[1])].length_cm
+        mesh_bound = math.ceil(max_length_cm/h)+2*len(segments)
     else:
         contract, native_plan = assembly.load_inputs(paths['config'], paths['assembly'], paths['request'])
         configurations = list(contract.base['configurations'])
         alternatives = [a['id'] for a in contract.catalogue]
-        initial_designs = [contract._assembly.generate(cid)['design'] for cid in configurations]
-        max_length_cm = 0.
-        for alt in contract.catalogue:
-            possible = copy.deepcopy(alt['base'])
-            for v in contract.variables+contract.derived:
-                for f in v.get('fields', [v.get('field')]): set_field(possible, f, v['high'])
-            length = 0.
-            for piece in possible['pieces'].values():
-                length += (assembly.quantity_length(piece['length']) if piece['kind']=='tube' else
-                           sum(assembly.quantity_length(s['length']) for s in piece['segments']))*100
-            max_length_cm = max(max_length_cm, length)
+        mesh_bound = _assembly_fit_mesh_bound(contract, h)
         if contract.coverage['kind'] != 'discrete': unsupported.append('assembly continuous coverage')
     for name, item in contract.context['provenance']['files'].items():
         if name=='design' and kind=='assembly': continue
@@ -172,8 +200,6 @@ def load_inputs(job_path):
     # Native option interpretation; scalar validation was done before geometry.
     _, _, _, effective = models(contract.context, raw['fit'])
     scalar = 'backend' in raw['fit']
-    h = raw['fit']['h_cm']/2
-    mesh_bound = math.ceil(max_length_cm/h)+2*sum(len(d.segments) for d in initial_designs)
     if mesh_bound > 4096 or mesh_bound*(6528 if scalar else max(raw['fit']['fit_points'], raw['fit']['audit_points'])) > 8_000_000:
         raise ValueError('Worst fit mesh/frequency budget before allocation')
     if raw['fit']['seconds'] > raw['budgets']['child_seconds']:
