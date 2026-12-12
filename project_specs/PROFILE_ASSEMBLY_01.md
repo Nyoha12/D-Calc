@@ -157,3 +157,8 @@ sont conformes, les trois fréquences jouées sont `unsupported` et les deux
 obligations de jeu empêchent la conformité globale. Aucun ordre de résonance
 ni rapport conventionnel n’est attribué à ces toots. La simulation jouée
 [avec contrôles prescrits](PLAYED_SEARCH_01.md) exige son propre protocole.
+
+[Passer aux essais de jeu](ASSEMBLY_PLAY_01.md) permet de figer le montage
+retenu ou de conserver les dimensions variables. Le programme réutilise
+les trois cibles déclarées, avec leurs rôles et tolérances, puis vérifie
+les intervalles sur des fenêtres choisies à l’avance.

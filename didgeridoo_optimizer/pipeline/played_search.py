@@ -421,6 +421,13 @@ def verify_static_detail(detail,contract,design,kind):
             raise ValueError('Static acoustic result without complete acquisition')
 
 
+def _assembly_play(plan):
+    """The assembly bridge requests the same static evidence for both fit backends."""
+    metadata = plan['job'].get('metadata')
+    return (plan['kind'] == 'assembly' and isinstance(metadata, dict)
+            and 'assembly_play_sha256' in metadata)
+
+
 def static_unit(task):
     check_plan(task['plan'])
     contract, _ = load_inputs(task['plan']['job_source']['path'])
@@ -447,9 +454,11 @@ def static_unit(task):
             budget.consume(projections=1, evaluations=1)
             cid = p['configuration']; design = items[cid]['design']
             local = native_contract(p['request'], dict(contract.context, design=design))
-            evaluator=recorded_evaluator(assembly.ProjectionEvaluator,local,budget) if 'backend' in task['plan']['job']['fit'] else assembly.ProjectionEvaluator(local,budget)
+            record = 'backend' in task['plan']['job']['fit'] or _assembly_play(task['plan'])
+            evaluator = (recorded_evaluator(assembly.ProjectionEvaluator, local, budget)
+                         if record else assembly.ProjectionEvaluator(local, budget))
             result=evaluator.evaluate_design(design,verify=True)
-            if 'backend' in task['plan']['job']['fit']:
+            if record:
                 result['geometry_state_acquisition']=dict(design_sha256=digest(design.as_dict()),spectra=evaluator.acquired_spectra)
             rows.extend(core.static_rows(result['criteria'], local.criteria, cid))
             details[p['id']] = result
@@ -862,7 +871,7 @@ def verify_candidate(plan, out, row, *, native_read, admitted=None, session=Fals
         static = report.read_json(static_file)
         if observed != static['rows']:
             raise ValueError('Static criteria evidence differs')
-        if 'backend' in plan['job']['fit']:
+        if 'backend' in plan['job']['fit'] or _assembly_play(plan):
             recomputed=[]
             projections=[('nominal',contract,items['nominal']['design'])] if plan['kind']=='fixed' else [
                 (p['id'],native_contract(p['request'],dict(contract.context,design=items[p['configuration']]['design'])),items[p['configuration']]['design']) for p in contract.projections]

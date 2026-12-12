@@ -1,5 +1,9 @@
 # PLAYED-SEARCH-01 — recherche géométrique sous scénarios prescrits
 
+Pour relier les hauteurs d’une demande d’assemblage à des fenêtres de jeu,
+voir [Essayer un montage ou chercher plusieurs configurations](ASSEMBLY_PLAY_01.md).
+Le programme peut aussi vérifier des rapports entre montages du même candidat.
+
 Ce produit cherche un **témoin de faisabilité** pour un instrument fixe ou les
 configurations statiques d'un assemblage natif. Les dimensions et pièces sont
 communes à tous les scénarios. Les contrôles de jeu sont prescrits avant la
