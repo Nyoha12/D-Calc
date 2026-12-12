@@ -19,6 +19,10 @@ optimum que si le rapport le démontre dans le catalogue discret.
 Les témoins de faisabilité placés ensuite suivent l’ordre des visites ;
 ils ne sont pas forcément les meilleurs réglages.
 
+Pour lire directement les positions retenues, les notes, les toots,
+les écarts et les marges, utiliser [la fiche de réglages](POSITION_SHEET_01.md)
+avec les mêmes options.
+
 ## Déclarer ce qui compte
 
 Toutes les options de [la recherche T19](POSITION_SEARCH_01.md) restent
