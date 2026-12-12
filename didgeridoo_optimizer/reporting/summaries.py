@@ -203,6 +203,33 @@ def _coverage_lines(coverage: Mapping[str, Any] | None) -> list[str]:
         f"{coverage['retained_profiles']} retenues. Sur {coverage['observed_families']} familles observées, "
         f"{coverage['families_without_refinement']} sans appel de contrôle complémentaire.",
     ]
+    if "distinct_bores" in coverage:
+        lines.append(
+            "- Formes intérieures distinctes (jonctions conservées, matériaux ignorés) "
+            f"— {coverage['distinct_bores']} observées, {coverage['admissible_bores']} admissibles, "
+            f"{coverage['retained_bores']} retenues. "
+            f"Évaluations sur une forme déjà vue — {coverage['repeated_bore_evaluations']}. "
+            f"Évaluations sans forme identifiée — {coverage['unidentified_bore_evaluations']}."
+        )
+        labels = {
+            "coverage_grid": "grille",
+            "coverage_grid_corner": "coins de la grille",
+            "coverage_grid_other": "autres points de la grille",
+            "coverage_grid_variant": "variantes de construction",
+            "coverage_wide": "tirages sur toute la plage",
+            "coverage_edge": "tirages aux bornes",
+            "random_sample": "tirages classiques",
+            "mutation": "mutations",
+            "crossover": "croisements",
+            "unknown": "origine inconnue",
+        }
+        origins = [
+            f"{labels.get(origin, origin)} {group['new_bores']}/{group['calls']}"
+            for origin, group in coverage["by_origin"].items()
+        ]
+        if origins:
+            lines.append("- Formes vues pour la première fois / appels par méthode, selon l’ordre des essais — "
+                         + ", ".join(origins) + ".")
     for key, label in (("robustness", "Robustesse"), ("nonlinear", "Simulation non linéaire")):
         data = coverage[key]
         if key == "nonlinear" and not coverage["nonlinear_enabled"] and not data["calls"]:
@@ -210,6 +237,9 @@ def _coverage_lines(coverage: Mapping[str, Any] | None) -> list[str]:
         else:
             lines.append(f"- {label} : {data['calls']} appels ; {data['distinct_profiles']} profils distincts, "
                          f"{data['profiles_with_data']} avec données ; {data['families_without_data']} familles sans données.")
+            if "distinct_bores" in data:
+                lines.append(f"  Formes intérieures examinées — {data['distinct_bores']}, "
+                             f"dont {data['bores_with_data']} avec données.")
     if coverage["linear_domain_exhausted"]:
         lines.append("- Toute la grille a été visitée au stade linéaire seulement.")
     else:
