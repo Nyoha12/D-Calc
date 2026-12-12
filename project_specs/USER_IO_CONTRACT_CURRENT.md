@@ -207,6 +207,13 @@ fixed and sliding layouts, interchangeable pieces and per-configuration
 requirements. The prepared files use the native assembly path. Requested
 played frequencies remain unsupported by the passive evaluator.
 
+[Assembly play](ASSEMBLY_PLAY_01.md) documents `tools.assembly_play` and
+the explicit `dcalc.assembly_play.v1` program. It binds played targets to
+prescribed windows, freezes a verified assembly or preserves the search
+variables, and checks additional intervals within a single candidate.
+Use `report` for the whole program verdict. The native search receipt covers
+only native obligations. Neither path establishes physiological accessibility.
+
 ### When to use coverage search
 
 Set `optimization.search_mode: coverage` to spread a fixed number of trials.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 import json
 import math
 import os
@@ -124,6 +125,42 @@ def admit_starts(raw, base, contract, inputs):
     return dict(initial=initial, selected=([initial] if spec['include_initial'] else [])+profiles)
 
 
+def _assembly_fit_mesh_bound(contract, h):
+    """Bound a single generated design at the fine fit spacing in centimetres."""
+    physical = contract._assembly
+    stock = contract.base['pieces']
+    mounts = []
+    if any(b['kind'] == 'interchangeable' for b in contract.base['blocks']):
+        # Catalogue choices can resize stock and reverse a slide, never remount it.
+        for cid in physical.configurations:
+            mounted = physical.component_ids(cid)
+            parts = sum(1 if stock[pid]['kind'] == 'tube' else len(stock[pid]['segments'])
+                        for pid in mounted)
+            mounts.append((mounted, parts))
+    else:
+        # Keep the historical non-kit margin. Even at q=0 the inner segment's
+        # two-cell margin covers both cylindrical roundings if q grows later.
+        parts = sum(len(physical.generate(cid)['design'].segments) for cid in physical.configurations)
+        mounts.append((list(stock), parts))
+    worst = 0
+    for alt in contract.catalogue:
+        possible = copy.deepcopy(alt['base'])
+        for v in contract.variables + contract.derived:
+            for field in v.get('fields', [v.get('field')]):
+                set_field(possible, field, v['high'])
+        # Always include both full stock tubes, even one hidden at q=0.
+        lengths = {}
+        for pid, piece in possible['pieces'].items():
+            lengths[pid] = (assembly.quantity_length(piece['length']) if piece['kind'] == 'tube' else
+                            sum(assembly.quantity_length(s['length']) for s in piece['segments']))*100
+        for mounted, parts in mounts:
+            length_cm = 0.
+            for pid in mounted:
+                length_cm += lengths[pid]
+            worst = max(worst, math.ceil(length_cm/h) + 2*parts)
+    return worst
+
+
 def load_inputs(job_path):
     """Pure plan/preflight: no TMM, fit, eigensolve, simulation or destination."""
     report.verify_sources(LOADED_SOURCES)
@@ -136,30 +173,22 @@ def load_inputs(job_path):
     inputs = {'job': job_source}
     for name, path in paths.items():
         _, inputs[name] = _source(path)
+    h = raw['fit']['h_cm']/2
     if kind=='fixed':
         contract, native_plan = fixed.load_inputs(paths['config'], paths['design'], paths['request'])
         configurations = ['nominal']; alternatives = ['nominal']
-        initial_designs = [contract.generate(contract.initial)]
-        max_length_cm = sum(s.length_cm for s in initial_designs[0].segments)
+        segments = contract.generate(contract.initial).segments
+        max_length_cm = sum(s.length_cm for s in segments)
         for v in contract.variables+contract.derived:
             for f in v.get('fields', [v.get('field')]):
                 if f.endswith('.length_cm'):
-                    max_length_cm += v['high']*100-initial_designs[0].segments[int(f.split('.')[1])].length_cm
+                    max_length_cm += v['high']*100-segments[int(f.split('.')[1])].length_cm
+        mesh_bound = math.ceil(max_length_cm/h)+2*len(segments)
     else:
         contract, native_plan = assembly.load_inputs(paths['config'], paths['assembly'], paths['request'])
         configurations = list(contract.base['configurations'])
         alternatives = [a['id'] for a in contract.catalogue]
-        initial_designs = [contract._assembly.generate(cid)['design'] for cid in configurations]
-        max_length_cm = 0.
-        for alt in contract.catalogue:
-            possible = copy.deepcopy(alt['base'])
-            for v in contract.variables+contract.derived:
-                for f in v.get('fields', [v.get('field')]): set_field(possible, f, v['high'])
-            length = 0.
-            for piece in possible['pieces'].values():
-                length += (assembly.quantity_length(piece['length']) if piece['kind']=='tube' else
-                           sum(assembly.quantity_length(s['length']) for s in piece['segments']))*100
-            max_length_cm = max(max_length_cm, length)
+        mesh_bound = _assembly_fit_mesh_bound(contract, h)
         if contract.coverage['kind'] != 'discrete': unsupported.append('assembly continuous coverage')
     for name, item in contract.context['provenance']['files'].items():
         if name=='design' and kind=='assembly': continue
@@ -172,8 +201,6 @@ def load_inputs(job_path):
     # Native option interpretation; scalar validation was done before geometry.
     _, _, _, effective = models(contract.context, raw['fit'])
     scalar = 'backend' in raw['fit']
-    h = raw['fit']['h_cm']/2
-    mesh_bound = math.ceil(max_length_cm/h)+2*sum(len(d.segments) for d in initial_designs)
     if mesh_bound > 4096 or mesh_bound*(6528 if scalar else max(raw['fit']['fit_points'], raw['fit']['audit_points'])) > 8_000_000:
         raise ValueError('Worst fit mesh/frequency budget before allocation')
     if raw['fit']['seconds'] > raw['budgets']['child_seconds']:
@@ -229,10 +256,22 @@ def load_inputs(job_path):
     return contract, plan
 
 
+@dataclass(frozen=True)
+class CheckedJob:
+    """Bind native admission to a previously checked assembly declaration."""
+    path: Path
+    inputs_sha256: str
+
+
 def preflight(job_path, output_dir=None):
     if output_dir is not None:
         out = report.safe_path(output_dir, exists=False)
         if out.exists(): raise FileExistsError('Existing output refused, including dry-run')
+    if isinstance(job_path, CheckedJob):
+        plan = load_inputs(job_path.path)[1]
+        if digest(plan['inputs']) != job_path.inputs_sha256:
+            raise ValueError('Prepared program inputs changed before launch')
+        return plan
     return load_inputs(job_path)[1]
 
 
@@ -352,6 +391,11 @@ def verify_static_detail(detail,contract,design,kind):
     acoustic=any(c['observable'] in ('resonance_frequency','resonance_ratio') and not c['unsupported_reason'] for c in contract.criteria)
     spectra=record['spectra'];selected={};estimates={}
     complete=not acoustic
+    if kind == 'assembly' and acoustic:
+        if digest(detail['peaks']) != digest(spectra[0]['peaks'] if spectra else []):
+            raise ValueError('Static initial peaks changed')
+        if len(detail['refinement_levels']) != max(0, len(spectra)-1):
+            raise ValueError('Static acquisition/refinement mismatch')
     if acoustic and len(spectra)==3:
         expected=[(contract.spectrum['step_hz'],contract.spectrum['h_cm'],False),
                   (contract.spectrum['final_step_hz'],contract.spectrum['h_cm'],False),
@@ -390,9 +434,21 @@ def verify_static_detail(detail,contract,design,kind):
                     row.update(status='out_of_domain',reason='radiation Silva: domaine déclaré dépasse |ka|=2')
     if len(native)!=len(detail['criteria']): raise ValueError('Static criterion inventory')
     for expected,actual in zip(native,detail['criteria']):
-        if (complete or expected['observable']=='geometry') and expected!=actual: raise ValueError('Static criterion arithmetic changed')
-        if not complete and expected['observable']!='geometry' and actual['status'] in ('satisfied','violated'):
+        if complete or expected['observable'] == 'geometry' or expected['status'] == 'unsupported':
+            if digest(expected) != digest(actual):
+                raise ValueError('Static criterion arithmetic changed')
+        elif (actual['status'] != expected['status'] or actual['value_si'] is not None
+              or digest(dict(actual, reason=expected['reason'])) != digest(expected)):
+            # An interrupted acquisition may carry its own solver error, but
+            # cannot supply a value, a margin or a played 'pass' as evidence.
             raise ValueError('Static acoustic result without complete acquisition')
+
+
+def _assembly_play(plan):
+    """The assembly bridge requests the same static evidence for both fit backends."""
+    metadata = plan['job'].get('metadata')
+    return (plan['kind'] == 'assembly' and isinstance(metadata, dict)
+            and 'assembly_play_sha256' in metadata)
 
 
 def static_unit(task):
@@ -421,9 +477,11 @@ def static_unit(task):
             budget.consume(projections=1, evaluations=1)
             cid = p['configuration']; design = items[cid]['design']
             local = native_contract(p['request'], dict(contract.context, design=design))
-            evaluator=recorded_evaluator(assembly.ProjectionEvaluator,local,budget) if 'backend' in task['plan']['job']['fit'] else assembly.ProjectionEvaluator(local,budget)
+            record = 'backend' in task['plan']['job']['fit'] or _assembly_play(task['plan'])
+            evaluator = (recorded_evaluator(assembly.ProjectionEvaluator, local, budget)
+                         if record else assembly.ProjectionEvaluator(local, budget))
             result=evaluator.evaluate_design(design,verify=True)
-            if 'backend' in task['plan']['job']['fit']:
+            if record:
                 result['geometry_state_acquisition']=dict(design_sha256=digest(design.as_dict()),spectra=evaluator.acquired_spectra)
             rows.extend(core.static_rows(result['criteria'], local.criteria, cid))
             details[p['id']] = result
@@ -836,7 +894,7 @@ def verify_candidate(plan, out, row, *, native_read, admitted=None, session=Fals
         static = report.read_json(static_file)
         if observed != static['rows']:
             raise ValueError('Static criteria evidence differs')
-        if 'backend' in plan['job']['fit']:
+        if 'backend' in plan['job']['fit'] or _assembly_play(plan):
             recomputed=[]
             projections=[('nominal',contract,items['nominal']['design'])] if plan['kind']=='fixed' else [
                 (p['id'],native_contract(p['request'],dict(contract.context,design=items[p['configuration']]['design'])),items[p['configuration']]['design']) for p in contract.projections]
