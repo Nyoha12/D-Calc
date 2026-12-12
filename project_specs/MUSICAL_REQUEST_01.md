@@ -1,5 +1,8 @@
 # MUSICAL-REQUEST-01 — écrire les objectifs en notes et intervalles
 
+Pour comparer ensuite plusieurs objectifs sur les mêmes observations,
+voir [MUSICAL-COMPARISON-01](MUSICAL_COMPARISON_01.md).
+
 Depuis la racine du dépôt, demander par exemple un drone en do dièse 2,
 relevé de 2 cents, et deux toots relatifs à la fenêtre `d`. Ici **toutes les
 identités sont fictives**, les tolérances sont des exemples.
