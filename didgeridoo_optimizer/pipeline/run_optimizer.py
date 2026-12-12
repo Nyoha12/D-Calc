@@ -22,13 +22,14 @@ from ..optimization import (
     aggregate_score,
     objective_config_warnings,
 )
+from ..optimization.coverage_report import search_coverage, search_plan
 from ..optimization.objectives import (
     admissible,
     check_required_objectives,
     required_objective_errors,
 )
 from ..optimization.profile_identity import (
-    candidate_identity, candidate_reference, diversify_profiles, profile_quota, profile_segments,
+    candidate_identity, candidate_reference, profile_quota, profile_segments,
 )
 from ..reporting.export import (
     export_best_design_bundle,
@@ -54,12 +55,11 @@ SUPPORTED_CONFIG_SCHEMA_VERSIONS = {CONFIG_SCHEMA_VERSION}
 
 def _preflight(config: Mapping[str, Any]) -> tuple[list[str], dict[str, Any] | None]:
     """The classic search and its preview apply identical checks before any output."""
-    from ..optimization.runtime_estimator import linear_plan
     from ..optimization.search_space import search_space_errors
 
     errors = required_objective_errors(config) + search_space_errors(config)
     try:
-        plan = dict(linear_plan(config), diversify_profiles=diversify_profiles(config))
+        plan = None if errors else search_plan(config)
     except ValueError as exc:
         errors.append(str(exc))
         return errors, None
@@ -205,6 +205,7 @@ class OptimizerRunner:
         if not best_candidate:
             keep = int((config.get("optimization") or {}).get("keep_top_n_linear", 1))
             warnings.append("linear_retention_disabled" if keep <= 0 else "no_admissible_candidate_in_batch")
+        coverage = search_coverage(config, linear_results, robust_results, nonlinear_results)
         exports, runtime_wall_seconds = self._export_results(
             config,
             context,
@@ -215,6 +216,7 @@ class OptimizerRunner:
             nonlinear_results,
             best_candidate,
             ranked_top_n,
+            coverage=coverage,
             warnings=warnings,
             runtime_wall_started=runtime_wall_started,
         )
@@ -226,6 +228,7 @@ class OptimizerRunner:
             "config": dict(config),
             "runtime_estimate": dict(runtime_info),
             "runtime_actual_seconds": float(runtime_actual_seconds),
+            "search_coverage": coverage,
             "linear_results": linear_results,
             "robust_results": robust_results,
             "nonlinear_results": nonlinear_results,
@@ -460,6 +463,7 @@ class OptimizerRunner:
         best_candidate: Mapping[str, Any],
         ranked_top_n: Sequence[Mapping[str, Any]],
         *,
+        coverage: Mapping[str, Any] | None = None,
         warnings: Sequence[Any] | None = None,
         runtime_wall_started: float | None = None,
     ) -> tuple[dict[str, Any], float | None]:
@@ -501,6 +505,7 @@ class OptimizerRunner:
             nonlinear_results=nonlinear_results,
             best_candidate=best_candidate,
             ranked_top_n=ranked_top_n,
+            coverage=coverage,
             warnings=warnings,
             exports=exports,
             runtime_wall_seconds=runtime_wall_seconds,
@@ -526,6 +531,7 @@ class OptimizerRunner:
         warnings: Sequence[Any] | None = None,
         exports: Mapping[str, Any] | None = None,
         runtime_wall_seconds: float | None = None,
+        coverage: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         config_schema = self._config_schema_metadata(config)
         payload = {
@@ -535,6 +541,9 @@ class OptimizerRunner:
             "config": dict(config),
             "runtime_estimate": dict(runtime_info),
             "runtime_actual_seconds": float(runtime_actual_seconds),
+            "search_coverage": coverage if coverage is not None else search_coverage(
+                config, linear_results, robust_results, nonlinear_results,
+            ),
             "linear_results": self._lighten_results(linear_results),
             "robust_results": self._lighten_results(robust_results),
             "nonlinear_results": self._lighten_results(nonlinear_results),
