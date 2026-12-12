@@ -1,5 +1,9 @@
 # CONFIGURATION-EVIDENCE-01 — conformité sur preuves acquises
 
+Pour préparer une demande de hauteurs et d’intervalles sans saisir de JSON,
+voir [MUSICAL-REQUEST-01](MUSICAL_REQUEST_01.md). Les ancrages de confiance
+restent à fournir séparément.
+
 Cette commande facultative lit une demande et des preuves figées. Elle ne lance
 ni solveur ni ajustement, ne charge pas de séries numériques et ne modifie aucun
 dossier. Elle n'ajoute pas de cible, de coefficient, de score ou de calibration.
