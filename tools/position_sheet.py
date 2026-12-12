@@ -320,16 +320,37 @@ def main(argv=None):
                         help="justesse d'une fréquence jouée ou d'un rapport local ; rang 0 à 1000")
     parser.add_argument("--prefer-interval", action="append", nargs=2, metavar=("RANG", "ID"),
                         help="justesse d'un intervalle déclaré ; le plus petit rang passe d'abord")
+    parser.add_argument("--workshop", action=music._Once, nargs=0, const=True,
+                        help="vue atelier : réglages, fréquences jouées et repères disponibles")
+    parser.add_argument("--bind", action="append", nargs=4,
+                        metavar=("CANDIDAT", "POSITION", "ASSEMBLAGE", "CONFIGURATION"),
+                        help="lier une position à un fichier JSON/YAML pour l’atelier ; répétable")
+    parser.add_argument("--save-marks", action=music._Once, metavar="FICHIER",
+                        help="retenir les liens --bind dans un nouveau fichier local")
+    parser.add_argument("--marks", action=music._Once, metavar="FICHIER",
+                        help="rouvrir les liens d’atelier, sans --bind ni --save-marks")
     args = parser.parse_args(argv)
     try:
         local = [(priorities._rank(rank), slot, key) for rank, slot, key in args.prefer or ()]
         links = [(priorities._rank(rank), key) for rank, key in args.prefer_interval or ()]
-        result = build_sheet(comparison._load(args.request), comparison._load(args.anchors),
-                             slots=args.slot, targets=args.target or (), locks=args.lock or (),
-                             intervals=args.interval or (), reuse_sources=args.reuse_sources,
-                             a4_hz=args.a4_hz, budget=search._DEFAULT if args.budget is None else args.budget,
-                             preferences=local, interval_preferences=links)
-        output = evidence["encode"](result).decode("ascii") if args.mode == "json" else render_sheet(result)
+        request, anchors = comparison._load(args.request), comparison._load(args.anchors)
+        options = dict(slots=args.slot, targets=args.target or (), locks=args.lock or (),
+                       intervals=args.interval or (), reuse_sources=args.reuse_sources,
+                       a4_hz=args.a4_hz, budget=search._DEFAULT if args.budget is None else args.budget,
+                       preferences=local, interval_preferences=links)
+        if args.workshop or args.bind or args.marks is not None or args.save_marks is not None:
+            from tools import position_marks
+            try:
+                result = position_marks.build_workshop(request, anchors, bindings=args.bind or (),
+                                                       marks=args.marks, save_marks=args.save_marks, **options)
+            except position_marks.MarksError as error:
+                print(f"Repères refusés : {error}.", file=sys.stderr)
+                return 2
+            render = position_marks.render_workshop
+        else:
+            result = build_sheet(request, anchors, **options)
+            render = render_sheet
+        output = evidence["encode"](result).decode("ascii") if args.mode == "json" else render(result)
         print(output)
         return 0
     except EvidenceError as error:
