@@ -203,6 +203,51 @@ def _coverage_lines(coverage: Mapping[str, Any] | None) -> list[str]:
         f"{coverage['retained_profiles']} retenues. Sur {coverage['observed_families']} familles observées, "
         f"{coverage['families_without_refinement']} sans appel de contrôle complémentaire.",
     ]
+    if "distinct_bores" in coverage:
+        lines.append(
+            "- Formes intérieures distinctes (jonctions conservées, matériaux ignorés) "
+            f"— {coverage['distinct_bores']} observées, {coverage['admissible_bores']} admissibles, "
+            f"{coverage['retained_bores']} retenues. "
+            f"Évaluations sur une forme déjà vue — {coverage['repeated_bore_evaluations']}. "
+            f"Évaluations sans forme identifiée — {coverage['unidentified_bore_evaluations']}."
+        )
+        labels = {
+            "coverage_grid": "grille",
+            "coverage_grid_corner": "coins de la grille",
+            "coverage_grid_interior": "intérieur de la grille",
+            "coverage_grid_mixed": "diamètres intérieurs et bornes",
+            "coverage_grid_local": "ajustements locaux",
+            "coverage_grid_variant": "variantes de construction",
+            "coverage_wide": "tirages sur toute la plage",
+            "coverage_edge": "tirages aux bornes",
+            "random_sample": "tirages classiques",
+            "mutation": "mutations",
+            "crossover": "croisements",
+            "unknown": "origine inconnue",
+        }
+        origins = [
+            f"{labels.get(origin, origin)} {group['new_bores']}/{group['calls']}"
+            for origin, group in coverage["by_origin"].items()
+        ]
+        if origins:
+            lines.append("- Formes vues pour la première fois / appels par méthode, selon l’ordre des essais — "
+                         + ", ".join(origins) + ".")
+    progress = coverage.get("linear_progress")
+    if progress and progress["history_complete"] and progress["recent_evaluations"]:
+        if progress["best_at_evaluation"] is not None:
+            lines.append(
+                "- Meilleur score agrégé linéaire admissible observé "
+                f"— {_format_number(progress['best_aggregate_score'])} à l’essai "
+                f"{progress['best_at_evaluation']}. Essais depuis ce record — "
+                f"{progress['evaluations_since_best']}."
+            )
+        gain = progress["recent_gain"]
+        gain_text = f"{gain:+.6g}" if gain is not None else "non calculable"
+        lines.append(
+            f"- Sur les {progress['recent_evaluations']} derniers essais, "
+            f"{progress['recent_new_bores']} nouvelles formes. Gain du meilleur score "
+            f"linéaire admissible — {gain_text}. Un plateau ne prouve pas l’optimalité."
+        )
     for key, label in (("robustness", "Robustesse"), ("nonlinear", "Simulation non linéaire")):
         data = coverage[key]
         if key == "nonlinear" and not coverage["nonlinear_enabled"] and not data["calls"]:
@@ -210,6 +255,9 @@ def _coverage_lines(coverage: Mapping[str, Any] | None) -> list[str]:
         else:
             lines.append(f"- {label} : {data['calls']} appels ; {data['distinct_profiles']} profils distincts, "
                          f"{data['profiles_with_data']} avec données ; {data['families_without_data']} familles sans données.")
+            if "distinct_bores" in data:
+                lines.append(f"  Formes intérieures examinées — {data['distinct_bores']}, "
+                             f"dont {data['bores_with_data']} avec données.")
     if coverage["linear_domain_exhausted"]:
         lines.append("- Toute la grille a été visitée au stade linéaire seulement.")
     else:

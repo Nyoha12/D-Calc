@@ -72,6 +72,19 @@ class SearchSpace:
 
         count, with_bell = rng.choice(bounds.layouts)
         bodies = []
+        # With continuous, nondecreasing joints, independently drawing then
+        # clamping each outlet piles up repeated diameters. Sample a multiset
+        # uniformly: add the node index to turn <= into strict inequalities.
+        if not (edges or bounds.steps or bounds.reverse or with_bell):
+            lo, hi = bounds.grid
+            chosen = sorted(rng.sample(range(lo, hi + count + 1), count + 1))
+            joints = [bounds.diameter_at(t - i) for i, t in enumerate(chosen)]
+            for inlet, outlet in zip(joints, joints[1:]):
+                kind = rng.choice(("cylinder", "cone")) if inlet == outlet else "cone"
+                bodies.append(dict(kind=kind, length_cm=draw(bounds.length),
+                                   d_in_cm=inlet, d_out_cm=outlet, profile_params={},
+                                   material_id=rng.choice(self.allowed_body_material_ids)))
+            return self._offspring(bodies, None, "coverage_wide", [])
         for _ in range(count):
             kind = rng.choice(("cylinder", "cone"))
             inlet = diameter(bounds.grid)

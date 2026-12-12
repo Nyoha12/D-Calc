@@ -4,30 +4,41 @@ from __future__ import annotations
 from itertools import product
 from typing import Any, Iterator, Mapping
 
+from .bore_identity import observation_keys
+from .coverage_grid import GridRefinement, indexed_codes
+from .objectives import active_objective_weights
 from .profile_bounds import ProfileBounds
-from .profile_identity import candidate_identity
 from .runtime_estimator import linear_plan
 
 _GRID_LIMIT = 4096
+
+
+def _closed_grid(config, bounds):
+    body = config.get("geometry_constraints", {}).get("body_segments", {})
+    count = body.get("min_count")
+    return (count is not None and body.get("max_count") == count
+            and bounds.length[0] == bounds.length[1]
+            and not bounds.steps and bounds.reverse
+            and config.get("topology", {}).get("allow_bell") is False
+            and len(config.get("materials", {}).get("allowed_materials", [])) == 1)
 
 
 def coverage_plan(config: Mapping[str, Any]) -> dict[str, Any]:
     """Recognize only a closed construction set, not a discretized continuum."""
     limit = linear_plan(config)["linear_evaluations"]
     bounds = ProfileBounds(config)
-    body = config.get("geometry_constraints", {}).get("body_segments", {})
-    count = body.get("min_count")
     size = None
-    if (count in (1, 2) and body.get("max_count") == count
-            and bounds.length[0] == bounds.length[1]
-            and not bounds.steps and bounds.reverse
-            and config.get("topology", {}).get("allow_bell") is False
-            and len(config.get("materials", {}).get("allowed_materials", [])) == 1):
+    if _closed_grid(config, bounds):
         # One inlet. Each segment either copies it (cylinder) or has any
         # of n outlets (cone), including a cone with equal end diameters.
+        count, _ = bounds.layouts[0]
         n = bounds.grid[1] - bounds.grid[0] + 1
         size = n * (n + 1) ** count
         limit = min(limit, size)
+        try:
+            str(size)  # JSON/YAML must respect the interpreter's integer digit limit.
+        except ValueError:
+            size = None
 
     exact = size is not None and size <= _GRID_LIMIT and limit == size
     return dict(mode="exact" if exact else "hybrid", domain_size=size, linear_evaluations=limit)
@@ -62,7 +73,7 @@ def iter_exact_profiles(config: Mapping[str, Any]) -> Iterator[list[dict[str, An
         yield _segments(bounds, material, code)
 
 
-def _grid_trials(space):
+def _small_codes(space):
     # For any joint diameters there is exactly one representation with
     # cylinders on all constant sections. Evaluate that representation
     # before spending calls on equivalent constant-diameter cones.
@@ -83,11 +94,22 @@ def _grid_trials(space):
 
     for groups in (first, deferred):
         for code in _round_robin(list(groups.values()), rng):
-            body = _segments(bounds, space.allowed_material_ids[0], code)
-            trial = space.repair_genome(dict(body_segments=body, metadata={"origin": "coverage_grid"}))
-            if space.decode(trial)["segments"] != body:
-                raise ValueError("coverage: decoded construction differs from its grid point")
-            yield trial
+            yield code, "coverage_grid"
+
+
+def _grid_trials(space, domain, guide):
+    bounds = space.bounds
+    count, _ = bounds.layouts[0]
+    if count <= 2 and domain is not None and domain <= _GRID_LIMIT:
+        codes = _small_codes(space)
+    else:
+        codes = indexed_codes(bounds, space.rng, guide)
+    for code, origin in codes:
+        body = _segments(bounds, space.allowed_material_ids[0], code)
+        trial = space.repair_genome(dict(body_segments=body, metadata={"origin": origin}))
+        if space.decode(trial)["segments"] != body:
+            raise ValueError("coverage: decoded construction differs from its grid point")
+        yield trial
 
 
 def _round_robin(groups, rng):
@@ -103,9 +125,10 @@ def _round_robin(groups, rng):
         groups = [(secondary, primary) for primary, secondary in groups]
 
 
-def _hybrid_trials(space, parents, seen, size):
-    """Bound retries on saturated domains; a stall is not a proof of exhaustion."""
+def _hybrid_trials(space, parents, seen, explored, size):
+    """Prefer a new bore for the same material sequence, within a bounded batch."""
     batch = []
+    deferred = {}
     start = len(seen)
     misses = 0
     for attempt in range(8 * size):
@@ -118,14 +141,35 @@ def _hybrid_trials(space, parents, seen, size):
                 proposal = space.mutate(parent)
         else:
             proposal = space.sample_wide(edges=phase == 0)
-        key = candidate_identity({"design": space.decode(proposal)})
-        if key in seen:
-            misses += 1
-            if misses == 32:
-                break
-            continue
+        design = space.decode(proposal)
+        key, bore = observation_keys({"design": design})
+        if key is None or bore is None:
+            raise ValueError("coverage: incomplete decoded construction")
+        if key not in seen and key not in deferred:
+            # Comparing materials at fixed geometry remains possible. Only
+            # defer alternate descriptions of the same bore and materials.
+            materials = tuple(s["material_id"] for s in design["segments"])
+            group = (bore, materials)
+            if group not in explored:
+                seen.add(key)
+                explored.add(group)
+                batch.append(proposal)
+                if len(batch) == size:
+                    return batch
+                misses = 0
+                continue
+            if len(deferred) < size:
+                deferred[key] = proposal
+                misses = 0  # A new fallback is not a duplicate.
+                continue
+        misses += 1
+        if misses == 32:
+            break
+
+    # A stall does not prove exhaustion. Commit only the backups we actually
+    # evaluate. A variant displaced in this batch stays eligible later.
+    for key, proposal in deferred.items():
         seen.add(key)
-        misses = 0
         batch.append(proposal)
         if len(batch) == size:
             break
@@ -139,9 +183,15 @@ def run_coverage(optimizer, evaluator, space, config):
         raise ValueError("coverage: configuration differs from the search space")
     plan = coverage_plan(config)
     domain = plan["domain_size"]
-    grid = _grid_trials(space) if domain is not None and domain <= _GRID_LIMIT else None
+    grid = guide = None
+    if _closed_grid(config, space.bounds):
+        count, _ = space.bounds.layouts[0]
+        if (count > 2 or domain is None or domain > _GRID_LIMIT) and active_objective_weights(config):
+            guide = GridRefinement(space.bounds, space.rng)
+        grid = _grid_trials(space, domain, guide)
     schedule = linear_plan(config)
-    history, parents, seen = [], [], set()
+    history, parents = [], []
+    seen, explored = set(), set()
     generations = 0
 
     for _ in range(schedule["generations"]):
@@ -152,12 +202,14 @@ def run_coverage(optimizer, evaluator, space, config):
         if grid is not None:
             batch = [next(grid) for _ in range(size)]
         else:
-            batch = _hybrid_trials(space, parents, seen, size)
+            batch = _hybrid_trials(space, parents, seen, explored, size)
         if not batch:
             break
         evaluated = optimizer.evaluate_population(batch, evaluator, config)
         generations += 1
         history.extend(evaluated)
+        if guide is not None:
+            guide.observe(evaluated, config)
         if grid is None and len(history) < plan["linear_evaluations"]:
             # Carry over parents for variation, never to spend another evaluation.
             keep = max(1, round(0.3 * len(evaluated)))
