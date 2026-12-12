@@ -118,6 +118,20 @@ paths:
 Un instrument fixe utilise une configuration `{nominal: {}}` : il n'a besoin
 d'aucun champ de coulisse ni d'un chemin artificiel.
 
+### Pièces interchangeables dans un même kit
+
+Un bloc `{id: outlet, kind: interchangeable, choices: [compact, large]}`
+réserve un emplacement à des pièces `fixed`. Chaque configuration doit
+indiquer son montage, par exemple `mount: {outlet: compact}`. Chaque option
+doit apparaître au moins une fois. Une pièce appartient à un seul bloc et
+un chemin affine conserve les mêmes pièces aux deux extrémités. Pour un
+changement de pavillon, décrire deux configurations distinctes.
+
+La nomenclature conserve le kit entier. La projection ne retient que
+les composants montés, y compris les tubes entièrement recouverts.
+Le budget de maillage est borné par montage. Voir le [parcours à deux
+pavillons et deux repères de coulisse](PROFILE_ASSEMBLY_01.md).
+
 ## Géométrie, stock et portée du certificat
 
 Avec tube intérieur `Li, di, de`, tube extérieur `Lo, Do, w` et exposition `q` :

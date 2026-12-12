@@ -102,11 +102,54 @@ def _translate(spec, row, prefix, left, right):
     return variable, linked
 
 
+def _choices(spec, key, interval_key):
+    if interval_key in spec:
+        raise ValueError(f"{key} incompatible avec {interval_key}")
+    values = spec[key]
+    if not isinstance(values, list) or not 1 <= len(values) <= 32:
+        raise ValueError(f"{key}: 1 à 32 valeurs requises")
+    for value in values:
+        number(value, key, positive=True)
+    if len(set(values)) != len(values):
+        raise ValueError(f"{key}: doublon")
+    return values
+
+
+def _combine(rows, options):
+    if len(rows) * len(options) > 32:
+        raise ValueError("Plus de 32 combinaisons de cotes du corps")
+    return [{**row, **option} for row in rows for option in options]
+
+
+def _finite(rows, spec, row, prefix, left, right, limit):
+    """Emit complete pairs of slope lengths and all endpoints of each diameter."""
+    if "start_choices_cm" in spec:
+        options = []
+        for x in _choices(spec, "start_choices_cm", "start_cm"):
+            delta = _exact(x) - prefix[left + 1]
+            a = prefix[left + 1] - prefix[left] + delta
+            b = prefix[right + 1] - prefix[right] - delta
+            if min(a, b) <= 0:
+                raise ValueError("start_choices_cm: chaque pente doit rester positive")
+            options.append({row["left_length_field"]: _cm(_encode(a)),
+                            row["right_length_field"]: _cm(_encode(b))})
+        rows = _combine(rows, options)
+    if "diameter_choices_mm" in spec:
+        options = []
+        for diameter in _choices(spec, "diameter_choices_mm", "diameter_mm"):
+            if _exact(diameter) >= 10 * limit:
+                raise ValueError("diameter_choices_mm: le col doit rester un minimum strict")
+            options.append({f: dict(value=diameter, unit="mm") for f in row["fields"]})
+        rows = _combine(rows, options)
+    return rows
+
+
 def shared_profile(segments, *, include_bell, waists):
     """Return a fixed assembly prefix with explicit freedoms on its interior waists.
 
     Each entry in waists selects one minimum by rank from 1, with a diameter_mm
-    and/or start_cm interval. Positions are relative to the imported body's inlet.
+    and/or start_cm interval or a finite list of diameter_choices_mm or
+    start_choices_cm. Positions are relative to the imported body's inlet.
     Unlisted dimensions remain fixed. The native assembly preflight checks the
     final kit, material database, model and whole-instrument constraints.
     """
@@ -130,7 +173,8 @@ def shared_profile(segments, *, include_bell, waists):
         raise ValueError("waists: liste requise")
     selected = {}
     for spec in waists:
-        obj(spec, {"index", "diameter_mm", "start_cm"}, "waist", {"index"})
+        obj(spec, {"index", "diameter_mm", "start_cm", "start_choices_cm", "diameter_choices_mm"},
+            "waist", {"index"})
         index = integer(spec["index"], 1, len(minima), "waist.index")
         if index in selected or len(spec) == 1:
             raise ValueError("Demande de col dupliquée ou sans liberté")
@@ -141,15 +185,17 @@ def shared_profile(segments, *, include_bell, waists):
     for part in segments:
         prefix.append(prefix[-1] + _exact(part["length_cm"]))
     rows, variables, derived = [], [], []
+    choices = [{}]
     for index, waist in enumerate(minima, 1):
         row, left, right = _describe(index, waist, paths)
         rows.append(row)
         spec = selected.get(index, {})
+        limit = min(_exact(segments[left]["d_in_cm"]), _exact(segments[right]["d_out_cm"]))
+        choices = _finite(choices, spec, row, prefix, left, right, limit)
         if "diameter_mm" in spec:
             diameter = _exact(segments[left]["d_out_cm"])
             lo, hi = _bounds(spec, "diameter_mm", 10 * diameter)
             _check_si((lo, 10 * diameter, hi), 1000)
-            limit = min(_exact(segments[left]["d_in_cm"]), _exact(segments[right]["d_out_cm"]))
             if hi >= 10 * limit:
                 raise ValueError("diameter_mm: le col doit rester un minimum strict")
             variables.append(dict(id=f"body_waist_{index}_diameter", fields=row["fields"].copy(),
@@ -161,4 +207,4 @@ def shared_profile(segments, *, include_bell, waists):
     if len(variables) > 16:
         raise ValueError("L’assemblage accepte au plus 16 variables communes")
     return dict(pieces=pieces, blocks=blocks, variables=variables, derived=derived,
-                waists=rows, omitted_bell=omitted)
+                waists=rows, omitted_bell=omitted, choices=choices if choices[0] else [])

@@ -199,6 +199,14 @@ It is mutually exclusive with `waist_profile`. Both restrict the generated
 geometry, expose feasible ranges in the dry run and use hybrid coverage.
 They do not change the fixed-design reader or the acoustic models.
 
+### Using one physical body in several assemblies
+
+[Shared profile workflow](PROFILE_ASSEMBLY_01.md) documents
+`tools.prepare_profile_assembly`, including continuous and finite dimensions,
+fixed and sliding layouts, interchangeable pieces and per-configuration
+requirements. The prepared files use the native assembly path. Requested
+played frequencies remain unsupported by the passive evaluator.
+
 ### When to use coverage search
 
 Set `optimization.search_mode: coverage` to spread a fixed number of trials.

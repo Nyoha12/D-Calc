@@ -58,6 +58,13 @@ L’exemple autorise douze évaluations linéaires. Il n’active ni la robustes
 
 Consulter `results/landmark_example/post_run_interpretation.txt`. Les cols intérieurs y sont numérotés depuis l’entrée **à partir de 1**. Deux cols ayant le même diamètre sont donc distincts. Les positions proviennent des tronçons évalués. Le détail des cotes reste dans `top20_scores.csv` et `optimizer_summary.json`.
 
+## Réutiliser le corps dans plusieurs montages
+
+Le [parcours à corps commun](PROFILE_ASSEMBLY_01.md) reprend le résultat
+de cette recherche et permet de lui associer une coulisse et deux pavillons
+interchangeables. Le même col peut rester verrouillé, se déplacer dans une
+plage ou prendre des positions de fabrication imposées.
+
 ## Évaluer un écart de diamètre sur le deuxième col
 
 Le calcul suivant porte sur l’instrument retenu. Il conserve les autres cotes, sans nouvelle optimisation. Il faut trois dossiers distincts pour le résultat de recherche, la préparation et l’audit. Les deux derniers doivent être nouveaux.
