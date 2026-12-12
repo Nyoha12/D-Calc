@@ -57,11 +57,15 @@ class SearchSpace:
         return list(self.options)
 
     def sample_random(self) -> dict[str, Any]:
+        if self.bounds.waist is not None:
+            return self._waist_trial("random_sample")
         return self._sample_topology(self.rng.choice(self._allowed_topologies()))
 
     def sample_wide(self, *, edges: bool = False) -> dict[str, Any]:
         """Draw across the full allowed intervals, without conventional-size priors."""
         bounds, rng = self.bounds, self.rng
+        if bounds.waist is not None:
+            return self._waist_trial("coverage_edge" if edges else "coverage_wide", edges=edges)
 
         def draw(interval):
             return rng.choice(interval) if edges else rng.uniform(*interval)
@@ -149,8 +153,52 @@ class SearchSpace:
                                        body_segments=bodies, bell=bell,
                                        metadata=dict(origin=origin, parent_ids=parents)))
 
+    def _waist_trial(self, origin, parents=(), *, edges=False):
+        """Vary landmarks, then rebuild all the adjoining lengths and diameters."""
+        profile, rng = self.bounds.waist, self.rng
+        count, with_bell = profile.layout
+
+        def traits(parent):
+            body, bell = parent["body_segments"], parent["bell"]
+            values = profile.read(body, bell)
+            sections = body + ([bell] if bell else [])
+            return values, [seg["material_id"] for seg in sections]
+
+        if len(parents) == 2:
+            values, materials = traits(parents[0])
+            other, alternatives = traits(parents[1])
+            preferred = {key: rng.choice((value, other[key])) for key, value in values.items()}
+            values = profile.draw(rng, preferred=preferred)
+            materials = [rng.choice(pair) for pair in zip(materials, alternatives)]
+        else:
+            values = profile.draw(rng, edges=edges)
+            materials = [rng.choice(self.allowed_body_material_ids) for _ in range(count)]
+            if with_bell:
+                materials.append(rng.choice(self.allowed_bell_material_ids))
+            if parents:
+                # Take one differing trait from an independent feasible draw.
+                # Project the other coordinates back into their joint domain.
+                preferred, inherited = traits(parents[0])
+                options = [k for k in preferred if values[k] != preferred[k]]
+                options.extend(i for i, mid in enumerate(inherited) if mid != materials[i])
+                if options:
+                    key = rng.choice(options)
+                    if isinstance(key, int):
+                        inherited[key] = materials[key]
+                    else:
+                        preferred[key] = values[key]
+                values = profile.draw(rng, preferred=preferred)
+                materials = inherited
+
+        bodies, bell = profile.segments(values)
+        for seg, mid in zip(bodies + ([bell] if bell else []), materials):
+            seg["material_id"] = mid
+        return self._offspring(bodies, bell, origin, [p["id"] for p in parents])
+
     def mutate(self, genome: Mapping[str, Any]) -> dict[str, Any]:
         parent = self.repair_genome(genome)
+        if self.bounds.waist is not None:
+            return self._waist_trial("mutation", [parent])
         bodies, bell = parent["body_segments"], parent["bell"]
         n = len(bodies)
         actions = ["length", "diameter", "kind", "material"]
@@ -208,6 +256,8 @@ class SearchSpace:
 
     def crossover(self, genome_a: Mapping[str, Any], genome_b: Mapping[str, Any]) -> dict[str, Any]:
         a, b = self.repair_genome(genome_a), self.repair_genome(genome_b)
+        if self.bounds.waist is not None:
+            return self._waist_trial("crossover", [a, b])
         if self.rng.random() < .5:
             a, b = b, a
         bodies, donor = a["body_segments"], b["body_segments"]
@@ -239,10 +289,15 @@ class SearchSpace:
             topology = MULTI if bell else "truncated_cone"
         repaired["topology"] = topology
         repaired["bell"] = bell
-        if bell:
-            self._repair_profile(bell)
-        self.bounds.fit_lengths(bodies, bell)
-        self._fit_diameters(bodies, bell)
+        if self.bounds.waist is not None:
+            # Fitting segments independently could move a locked landmark.
+            self.bounds.waist.read(bodies, bell)
+            repaired.setdefault("metadata", {})["waist_profile"] = True
+        else:
+            if bell:
+                self._repair_profile(bell)
+            self.bounds.fit_lengths(bodies, bell)
+            self._fit_diameters(bodies, bell)
         used = []
         for segment in bodies + ([bell] if bell else []):
             preferred = self.allowed_bell_material_ids if segment is bell else self.allowed_body_material_ids

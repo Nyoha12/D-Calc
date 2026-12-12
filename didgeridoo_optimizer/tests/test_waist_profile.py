@@ -116,6 +116,35 @@ def test_exact_total_survives_binary_rounding_at_multiple_lower_bounds():
     assert min(s["length_cm"] for s in bodies) >= 6.1 and bell["length_cm"] >= 11.2
 
 
+def test_locked_total_with_sequential_rounding(monkeypatch):
+    from functools import reduce
+    from operator import add
+    from didgeridoo_optimizer.optimization import waist_profile
+
+    # Simulate the left-to-right summation used on older interpreters.
+    monkeypatch.setattr(waist_profile, "sum", lambda xs: reduce(add, xs, 0.), raising=False)
+    cfg = dict(geometry_constraints=dict(total_length_cm=dict(min=127.35, max=127.35),
+                                         body_segments=dict(min_length_cm=5.75, max_length_cm=149.95)),
+               bell=dict(geometry_constraints=dict(length_cm=dict(min=11.2, max=12.4))))
+    p = profile(cfg, start_cm=29.747593772131218, width_cm=[5.75, 149.95], total_length_cm=127.35,
+                bell=dict(BELL, start_cm=[.01, 190.]))
+    v = p.draw(random.Random(2), preferred=dict(width_cm=5.75, bell_start_cm=116.15))
+    parts, bell = p.segments(v)
+    assert parts[0]["length_cm"] == v["start_cm"]
+    assert reduce(add, (s["length_cm"] for s in parts + [bell])) == 127.35
+
+    # A compulsory bell must stay positive even when its start is within
+    # one representable step of the locked total.
+    cfg = dict(geometry_constraints=dict(total_length_cm=dict(min=120.5, max=120.5),
+                                         body_segments=dict(min_length_cm=2.1, max_length_cm=149.95)))
+    p = profile(cfg, start_cm=[2.1, 149.95], width_cm=18.764449519879733, total_length_cm=120.5,
+                bell=dict(BELL, start_cm=[1.2, 175.43]))
+    v = p.draw(random.Random(2), preferred=dict(start_cm=2.1, bell_start_cm=120.5))
+    parts, bell = p.segments(v)
+    assert bell["length_cm"] > 0
+    assert reduce(add, (s["length_cm"] for s in parts + [bell])) == 120.5
+
+
 @pytest.mark.parametrize("change", [
     {"bogus": 1}, {"width_cm": [0, 2]}, {"start_cm": [30, 20]}, {"diameter_cm": [3.]},
     {"diameter_cm": [3., 3.15]}, {"diameter_cm": 3.8}, {"body_exit_diameter_cm": 3.1},

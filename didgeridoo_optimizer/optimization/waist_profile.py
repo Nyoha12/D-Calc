@@ -201,21 +201,28 @@ class WaistProfile:
 
         close_at(values.get(_BELL, target), self.bounds.length)
         if self.kind:
-            close_at(target, self.bounds.bell_length)
+            close_at(target, tuple(map(float, self.tail)))
         # Match Design.total_length_cm's summation at a locked total. A single
         # rounding on a free joint avoids moving locked starts or widths.
         if sum(lengths) == target:
             return lengths
         # A tie between adjacent floats may skip the target. In that case
-        # move one free length by one ULP before closing another joint.
+        # move one free length before closing another joint.
         direction = math.inf if sum(lengths) < target else -math.inf
-        for nudge in [None, *range(len(lengths))]:
-            candidate = lengths.copy()
-            if nudge is not None:
-                candidate[nudge] = math.nextafter(candidate[nudge], direction)
-                lo, hi = limits[nudge]
-                if not lo <= candidate[nudge] <= hi:
-                    continue
+
+        def neighbors():
+            yield lengths
+            for i, (value, (lo, hi)) in enumerate(zip(lengths, limits)):
+                # A sequential float sum can absorb a whole step of a
+                # shorter section. Also try the step of its rounded prefix.
+                prefix = sum(lengths[:i + 1])
+                shifted = math.nextafter(prefix, direction) - prefix
+                for new in (math.nextafter(value, direction),
+                            math.nextafter(value + shifted, direction)):
+                    if lo <= new <= hi:
+                        yield lengths[:i] + [new] + lengths[i + 1:]
+
+        for candidate in neighbors():
             for i in reversed(range(len(lengths))):
                 lo, hi = limits[i]
                 trial = candidate.copy()

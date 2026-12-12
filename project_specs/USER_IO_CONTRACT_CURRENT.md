@@ -178,6 +178,17 @@ optimization:
   including the first narrowest segment endpoint and the passive resonance.
   Use the full JSON/YAML design for exact dimensions.
 
+### Controlling the position and width of a single waist
+
+Set `geometry_constraints.waist_profile` in the optimizer to search a
+continuous contraction, an optional narrow cylinder and a reopening,
+with an optional bell. See the [complete configuration](CONFIG_WAIST_EXAMPLE.yaml)
+and [guide with two comparable positions](WAIST_PROFILE_01.md). This
+optional template applies to both search modes. The dry run adds
+`search_plan.waist_profile` with effective locks and ranges. An impossible
+lock fails preflight. With the template, coverage uses the hybrid path
+even if the free body grid below would qualify for exact enumeration.
+
 ### When to use coverage search
 
 Set `optimization.search_mode: coverage` to spread a fixed number of trials.
@@ -209,7 +220,8 @@ optimization:
   with other points. Raising the budget cannot exceed population × generations.
   The separate runtime estimator can still count all 40 trials.
 - **Count constructions and bores separately.** A closed grid requires a
-  fixed number k of body sections, each with the same locked length,
+  free profile (no waist template), a fixed number k of body sections,
+  each with the same locked length,
   continuous joints, reverse tapers allowed, no bell and one explicitly
   allowed material. For n diameter ticks it has n × (n + 1)^k constructions
   and n^(k + 1) distinct joint-diameter sequences. The first pass uses a

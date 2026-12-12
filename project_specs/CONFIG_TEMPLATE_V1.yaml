@@ -22,6 +22,7 @@ environment:
   relative_humidity_percent: 50.0
 
 geometry_constraints:
+  # Optional waist_profile is documented in WAIST_PROFILE_01.md and CONFIG_WAIST_EXAMPLE.yaml.
   total_length_cm:
     min: 80.0
     max: 250.0
