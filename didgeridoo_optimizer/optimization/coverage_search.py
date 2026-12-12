@@ -16,8 +16,8 @@ _GRID_LIMIT = 4096
 def _closed_grid(config, bounds):
     body = config.get("geometry_constraints", {}).get("body_segments", {})
     count = body.get("min_count")
-    # The free grid includes shapes outside an explicitly requested waist.
-    return (bounds.waist is None and count is not None and body.get("max_count") == count
+    # The free grid includes shapes outside the requested profile.
+    return (bounds.linked_profile is None and count is not None and body.get("max_count") == count
             and bounds.length[0] == bounds.length[1]
             and not bounds.steps and bounds.reverse
             and config.get("topology", {}).get("allow_bell") is False

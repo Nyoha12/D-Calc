@@ -161,6 +161,24 @@ def _waist_description(spans: Sequence[_ProfileSpan]) -> str:
     return description
 
 
+def _landmark_description(segments) -> str:
+    """Report each interior minimum in the same order as the tolerance tool."""
+    from ..geometry.profile_waists import profile_waists
+
+    try:
+        waists = profile_waists(segments)
+    except ValueError:
+        return ''
+    if not waists:
+        return ' — aucun col intérieur'
+    lines = []
+    for index, waist in enumerate(waists, 1):
+        start, width = waist['start_cm'], waist['width_cm']
+        where = f"de {start:.6g} à {start + width:.6g} cm" if width else f"à {start:.6g} cm"
+        lines.append(f"col {index} {where}, Ø {waist['diameter_cm']:.6g} cm")
+    return ' — ' + ' · '.join(lines)
+
+
 def profile_readout(result: Mapping[str, Any]) -> ProfileReadout | None:
     """Read the evaluated physical segments, never the genome or analysis mesh."""
     def field(obj, name, default=None):
@@ -172,6 +190,7 @@ def profile_readout(result: Mapping[str, Any]) -> ProfileReadout | None:
 
     metadata = field(result.get('design'), 'metadata')
     marked = isinstance(metadata, Mapping) and metadata.get('waist_profile') is True
+    landmarks = isinstance(metadata, Mapping) and metadata.get('landmark_profile') is True
     spans = []
     parts = []
     position = 0.0
@@ -211,13 +230,15 @@ def profile_readout(result: Mapping[str, Any]) -> ProfileReadout | None:
     count = len(parts)
     # Keep comparison prose short for continuous coordinates. CSV and
     # serialized designs retain their usual precision.
-    digits = 6 if marked else 12
+    digits = 6 if marked or landmarks else 12
     description = (
         f"{position:.{digits}g} cm ; {count} tronçon{'s' if count > 1 else ''} ; "
         f"Ø entrée/sortie {inlet:.{digits}g}/{end:.{digits}g} cm ; "
         f"Ø min. {diameter:.{digits}g} cm à {at:.{digits}g} cm"
     )
-    if spans:
+    if landmarks:
+        description += _landmark_description(segments)
+    elif spans:
         description += _waist_description(spans)
     return ProfileReadout(position, ' | '.join(parts), description)
 

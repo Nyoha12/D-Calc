@@ -189,6 +189,16 @@ optional template applies to both search modes. The dry run adds
 lock fails preflight. With the template, coverage uses the hybrid path
 even if the free body grid below would qualify for exact enumeration.
 
+### Controlling multiple local contractions
+
+Use `geometry_constraints.landmark_profile` to prescribe an ordered
+list of sections with absolute end positions, local lengths or both.
+See the [complete configuration](CONFIG_LANDMARK_EXAMPLE.yaml) and
+[guide to local constraints and a separate tolerance audit](LANDMARK_PROFILE_01.md).
+It is mutually exclusive with `waist_profile`. Both restrict the generated
+geometry, expose feasible ranges in the dry run and use hybrid coverage.
+They do not change the fixed-design reader or the acoustic models.
+
 ### When to use coverage search
 
 Set `optimization.search_mode: coverage` to spread a fixed number of trials.
@@ -220,7 +230,7 @@ optimization:
   with other points. Raising the budget cannot exceed population × generations.
   The separate runtime estimator can still count all 40 trials.
 - **Count constructions and bores separately.** A closed grid requires a
-  free profile (no waist template), a fixed number k of body sections,
+  free profile (neither linked template), a fixed number k of body sections,
   each with the same locked length,
   continuous joints, reverse tapers allowed, no bell and one explicitly
   allowed material. For n diameter ticks it has n × (n + 1)^k constructions

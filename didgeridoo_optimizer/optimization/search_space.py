@@ -57,15 +57,15 @@ class SearchSpace:
         return list(self.options)
 
     def sample_random(self) -> dict[str, Any]:
-        if self.bounds.waist is not None:
-            return self._waist_trial("random_sample")
+        if self.bounds.linked_profile is not None:
+            return self._linked_trial("random_sample")
         return self._sample_topology(self.rng.choice(self._allowed_topologies()))
 
     def sample_wide(self, *, edges: bool = False) -> dict[str, Any]:
         """Draw across the full allowed intervals, without conventional-size priors."""
         bounds, rng = self.bounds, self.rng
-        if bounds.waist is not None:
-            return self._waist_trial("coverage_edge" if edges else "coverage_wide", edges=edges)
+        if bounds.linked_profile is not None:
+            return self._linked_trial("coverage_edge" if edges else "coverage_wide", edges=edges)
 
         def draw(interval):
             return rng.choice(interval) if edges else rng.uniform(*interval)
@@ -153,9 +153,9 @@ class SearchSpace:
                                        body_segments=bodies, bell=bell,
                                        metadata=dict(origin=origin, parent_ids=parents)))
 
-    def _waist_trial(self, origin, parents=(), *, edges=False):
+    def _linked_trial(self, origin, parents=(), *, edges=False):
         """Vary landmarks, then rebuild all the adjoining lengths and diameters."""
-        profile, rng = self.bounds.waist, self.rng
+        profile, rng = self.bounds.linked_profile, self.rng
         count, with_bell = profile.layout
 
         def traits(parent):
@@ -181,13 +181,16 @@ class SearchSpace:
                 preferred, inherited = traits(parents[0])
                 options = [k for k in preferred if values[k] != preferred[k]]
                 options.extend(i for i, mid in enumerate(inherited) if mid != materials[i])
-                if options:
-                    key = rng.choice(options)
+                key = rng.choice(options) if options else None
+                if key is not None:
                     if isinstance(key, int):
                         inherited[key] = materials[key]
                     else:
                         preferred[key] = values[key]
-                values = profile.draw(rng, preferred=preferred)
+                if isinstance(key, str) and self.bounds.profile_key == "landmark_profile":
+                    values = profile.draw(rng, preferred=preferred, priority=key)
+                else:
+                    values = profile.draw(rng, preferred=preferred)
                 materials = inherited
 
         bodies, bell = profile.segments(values)
@@ -197,8 +200,8 @@ class SearchSpace:
 
     def mutate(self, genome: Mapping[str, Any]) -> dict[str, Any]:
         parent = self.repair_genome(genome)
-        if self.bounds.waist is not None:
-            return self._waist_trial("mutation", [parent])
+        if self.bounds.linked_profile is not None:
+            return self._linked_trial("mutation", [parent])
         bodies, bell = parent["body_segments"], parent["bell"]
         n = len(bodies)
         actions = ["length", "diameter", "kind", "material"]
@@ -256,8 +259,8 @@ class SearchSpace:
 
     def crossover(self, genome_a: Mapping[str, Any], genome_b: Mapping[str, Any]) -> dict[str, Any]:
         a, b = self.repair_genome(genome_a), self.repair_genome(genome_b)
-        if self.bounds.waist is not None:
-            return self._waist_trial("crossover", [a, b])
+        if self.bounds.linked_profile is not None:
+            return self._linked_trial("crossover", [a, b])
         if self.rng.random() < .5:
             a, b = b, a
         bodies, donor = a["body_segments"], b["body_segments"]
@@ -289,10 +292,10 @@ class SearchSpace:
             topology = MULTI if bell else "truncated_cone"
         repaired["topology"] = topology
         repaired["bell"] = bell
-        if self.bounds.waist is not None:
+        if self.bounds.linked_profile is not None:
             # Fitting segments independently could move a locked landmark.
-            self.bounds.waist.read(bodies, bell)
-            repaired.setdefault("metadata", {})["waist_profile"] = True
+            self.bounds.linked_profile.read(bodies, bell)
+            repaired.setdefault("metadata", {})[self.bounds.profile_key] = True
         else:
             if bell:
                 self._repair_profile(bell)
