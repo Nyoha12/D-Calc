@@ -126,7 +126,7 @@ def validate_candidate(contract, row):
             raise ValueError('profil/configuration du témoin altéré')
         if projection['effective_request'] != parent['request'] or projection['parent_sha256'] != contract.parent_sha256:
             raise ValueError('projection/demande parent altérée')
-        if (projection['component_ids'] != sorted(assembly.raw['pieces']) or
+        if (projection['component_ids'] != sorted(generated['design'].metadata['component_ids']) or
                 projection['spans'] != generated['spans'] or
                 projection['geometry'] != generated['geometry_certificate'] or
                 projection['lumen_volume_m3'] != generated['lumen_volume_m3'] or
