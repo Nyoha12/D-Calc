@@ -1,0 +1,15 @@
+# Exigences de jeu supplémentaires, hors capacités du solveur passif.
+court_compact:
+  - id: aigu
+    target: {note: D3, reference_hz: 440, cents: 0}
+    tolerance: {value: 12, unit: cent}
+    role: hard
+long_large:
+  - id: premier
+    target: {value: 125, unit: Hz}
+    tolerance: {value: 1, unit: Hz}
+    role: hard
+  - id: second
+    target: {value: 210, unit: Hz}
+    tolerance: {value: 15, unit: cent}
+    role: observe

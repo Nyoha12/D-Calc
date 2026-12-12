@@ -190,15 +190,23 @@ def load_inputs(config, assembly, request):
             for f in v.get('fields', [v.get('field')]):
                 set_field(candidate, f, v['high'])
         # Mechanical impossibility is retained as a candidate rejection, not clamped.
-        total = 0.
-        for piece in candidate['pieces'].values():
+        # Catalogue entries may resize stock, but cannot change a mounting.
+        # Include both full tubes conservatively, never the unmounted spares.
+        sizes = {}
+        for pid, piece in candidate['pieces'].items():
             if piece['kind'] == 'tube':
-                total += quantity_length(piece['length'])*100
+                sizes[pid] = quantity_length(piece['length'])*100, 1
             else:
-                total += sum(quantity_length(s['length'])*100 for s in piece['segments'])
+                sizes[pid] = (sum(quantity_length(s['length'])*100 for s in piece['segments']),
+                              len(piece['segments']))
         for p in contract.projections:
             native = p['template']; h = native.spectrum['h_cm']/2
-            count = math.ceil(total/h) + 2*sum(len(v.get('segments', [None])) for v in candidate['pieces'].values())
+            total, segments = 0., 0
+            for pid in physical.component_ids(p['configuration']):
+                length, parts = sizes[pid]
+                total += length
+                segments += parts
+            count = math.ceil(total/h) + 2*segments
             n = math.ceil((native.spectrum['max_hz']-native.spectrum['min_hz'])/native.spectrum['final_step_hz'])+1
             if count > native.budgets['segments'] or n*count > native.budgets['frequency_segment_product']:
                 raise InvalidRequest('pire maillage dépasse budget avant allocation')
@@ -281,7 +289,7 @@ def execute(contract, plan, output):
                 projection = dict(evaluated, id=p['id'], configuration=p['configuration'],
                     physical_design=design.as_dict(), profile_sha256=report.fingerprint(design.as_dict()),
                     effective_request=copy.deepcopy(p['request']), parent_sha256=contract.parent_sha256,
-                    projection_version='dcalc.assembly_projection.v1', component_ids=sorted(assembly.raw['pieces']),
+                    projection_version='dcalc.assembly_projection.v1', component_ids=sorted(design.metadata['component_ids']),
                     geometry=g['geometry_certificate'], spans=g['spans'], lumen_volume_m3=g['lumen_volume_m3'],
                     lumen_volume_method=g['lumen_volume_method'])
                 row['projections'].append(projection)

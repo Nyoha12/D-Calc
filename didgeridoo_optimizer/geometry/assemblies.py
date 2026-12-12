@@ -220,8 +220,9 @@ class Assembly:
         if not isinstance(blocks, list) or not 1 <= len(blocks) <= MAX_PIECES:
             raise InvalidAssembly('blocks: série explicite non vide requise')
         ids, used, telescopes = set(), set(), set()
+        slots = {}
         for block in blocks:
-            obj(block, {'id','kind','piece','inner','outer','orientation','seal','min_overlap','annotations'},
+            obj(block, {'id','kind','piece','choices','inner','outer','orientation','seal','min_overlap','annotations'},
                 'block', {'id','kind'})
             bid = identifier(block['id'], 'block.id')
             if bid in ids: raise InvalidAssembly(f'block id dupliqué: {bid}')
@@ -232,6 +233,14 @@ class Assembly:
                     raise InvalidAssembly(f'{bid}: raccord fixe exige piece seulement')
                 refs = [block['piece']]
                 kinds = ['fixed']
+            elif block['kind'] == 'interchangeable':
+                refs = block.get('choices')
+                if (set(block) - {'id','kind','choices','annotations'} or
+                        not isinstance(refs, list) or not 2 <= len(refs) <= MAX_CONFIGURATIONS):
+                    raise InvalidAssembly(f'{bid}: choices exige de 2 à {MAX_CONFIGURATIONS} pièces fixes')
+                # A choice belongs to exactly one physical slot in the whole kit.
+                kinds = ['fixed'] * len(refs)
+                slots[bid] = refs
             elif block['kind'] == 'telescope':
                 required = {'inner','outer','orientation','seal','min_overlap'}
                 if not required <= set(block) or set(block)-required-{'id','kind','annotations'}:
@@ -255,11 +264,21 @@ class Assembly:
         if used != set(raw['pieces']):
             raise InvalidAssembly('chaque pièce déclarée doit être utilisée exactement une fois')
         _collection(raw['configurations'], 'configurations', MAX_CONFIGURATIONS)
+        unmounted = {pid for choices in slots.values() for pid in choices}
+        config_keys = {'q','annotations','mount'} if slots else {'q','annotations'}
         for cid, cfg in raw['configurations'].items():
-            obj(cfg, {'q','annotations'}, f'configurations.{cid}')
+            obj(cfg, config_keys, f'configurations.{cid}')
+            mounts = obj(cfg.get('mount', {}), slots, f'{cid}.mount', slots)
+            for bid, choice in mounts.items():
+                identifier(choice, f'{cid}.mount.{bid}')
+                if choice not in slots[bid]:
+                    raise InvalidAssembly(f'{cid}.mount.{bid}: pièce non prévue pour cet emplacement')
+                unmounted.discard(choice)
             _annotations(cfg.get('annotations', {}), f'{cid}.annotations')
             obj(cfg.get('q', {}), telescopes, f'{cid}.q', telescopes)
             for bid, q in cfg.get('q', {}).items(): _q(q, f'{cid}.q.{bid}', positive=False)
+        if unmounted:
+            raise InvalidAssembly(f'options absentes de toutes les configurations: {sorted(unmounted)}')
         paths = raw.get('paths', [])
         if not isinstance(paths, list) or len(paths) > 128:
             raise InvalidAssembly('paths: liste bornée requise')
@@ -273,6 +292,18 @@ class Assembly:
                 raise InvalidAssembly('path: affine entre configurations déclarées requis')
             if path['from'] == path['to']:
                 raise InvalidAssembly('path: extrémités distinctes requises')
+            start, end = (raw['configurations'][path[k]] for k in ('from', 'to'))
+            if start.get('mount') != end.get('mount'):
+                raise InvalidAssembly(f'{pid}: changement de montage impossible sur un chemin affine')
+
+    def component_ids(self, configuration_id):
+        """Mounted inventory in declaration order, including fully overlapped tubes."""
+        if configuration_id not in self._raw['configurations']:
+            raise InvalidAssembly(f'configuration absente: {configuration_id}')
+        mounts = self._raw['configurations'][configuration_id].get('mount', {})
+        spares = {pid for block in self._raw['blocks'] if block['kind'] == 'interchangeable'
+                  for pid in block['choices'] if pid != mounts[block['id']]}
+        return [pid for pid in self._raw['pieces'] if pid not in spares]
 
     @staticmethod
     def _tube(piece):
@@ -347,11 +378,13 @@ class Assembly:
             spans.append({'piece_id':piece_id,'segment_id':segment_id,'native_segment_index':index,
                           'start_m':float(z),'end_m':float(z+length),'exposed_length_m':float(length)})
             z += length
+        mounts = raw['configurations'][configuration_id].get('mount', {})
         for block in raw['blocks']:
-            if block['kind'] == 'fixed':
-                piece = raw['pieces'][block['piece']]
+            if block['kind'] in ('fixed', 'interchangeable'):
+                pid = block['piece'] if block['kind'] == 'fixed' else mounts[block['id']]
+                piece = raw['pieces'][pid]
                 for s, native in zip(piece['segments'],self._fixed_segments(piece)):
-                    append(block['piece'],s['id'],native,_q(s['length'],'length'))
+                    append(pid,s['id'],native,_q(s['length'],'length'))
                 continue
             li, di, de, lo, do, doe, q, overlap, margins = self._mechanics(block,configuration_id)
             checks[block['id']] = {k:str(v) for k,v in margins.items()}
@@ -374,7 +407,7 @@ class Assembly:
         design_raw = {'id':raw['id']+'_'+configuration_id,'segments':segments,'metadata':{
             'assembly_schema_version':SCHEMA,'assembly_id':raw['id'],'assembly_sha256':self.sha256,
             'configuration_id':configuration_id,'generated_profile_sha256':profile_hash,
-            'component_ids':list(raw['pieces']), 'spans':copy.deepcopy(spans),
+            'component_ids':self.component_ids(configuration_id), 'spans':copy.deepcopy(spans),
             'source_kind':'generated_in_memory', 'physical_stock_is_not_analysis_mesh':True}}
         design = validate_design(design_raw,self.material_db,self.config)
         volume, volume_method = _lumen_volume(design)

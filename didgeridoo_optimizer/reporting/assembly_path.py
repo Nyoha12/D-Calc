@@ -126,7 +126,7 @@ def validate_candidate(contract, row):
             raise ValueError('profil/configuration du témoin altéré')
         if projection['effective_request'] != parent['request'] or projection['parent_sha256'] != contract.parent_sha256:
             raise ValueError('projection/demande parent altérée')
-        if (projection['component_ids'] != sorted(assembly.raw['pieces']) or
+        if (projection['component_ids'] != sorted(generated['design'].metadata['component_ids']) or
                 projection['spans'] != generated['spans'] or
                 projection['geometry'] != generated['geometry_certificate'] or
                 projection['lumen_volume_m3'] != generated['lumen_volume_m3'] or
@@ -157,6 +157,37 @@ def read_checkpoint(output, contract):
     verify_sources(producer['loaded_sources_sha256'])
     validate_candidate(contract, value['candidate'])
     return value
+
+
+def _mounted_summary(candidate):
+    """Describe the candidate's actual mounts, including probes with unmet goals."""
+    if not candidate or not candidate.get('assembly'):
+        return ''
+    configs = candidate['assembly']['configurations']
+    if not any(cfg.get('mount') for cfg in configs.values()):
+        return ''
+    rows = ['','Montages du candidat retenu (cotes arrondies)']
+    for projection in candidate['projections']:
+        cid = projection['configuration']
+        mounts = ', '.join(f"{key} = {pid}" for key, pid in configs[cid]['mount'].items())
+        length = projection['spans'][-1]['end_m'] * 100
+        rows.append(f"{cid} · {mounts} · longueur {length:.3f} cm")
+        seen = set()
+        for position in candidate['positions']:
+            if position['configuration'] != cid or position['block_id'] in seen or position['block_id'] is None:
+                continue
+            seen.add(position['block_id'])
+            rows.append(f"  {position['block_id']} · exposition {position['q_m']*1000:.3f} mm"
+                        f" · recouvrement {position['overlap_m']*1000:.3f} mm")
+        for criterion in candidate['criteria']:
+            if criterion['projection'] != projection['id']:
+                continue
+            value = criterion.get('value_si')
+            hz = (f" · {value:.3f} Hz" if value is not None and
+                  criterion['observable'] == 'resonance_frequency' else '')
+            rows.append(f"  {criterion['id']} · {criterion['observable']}{hz}"
+                        f" · {criterion['role']} · {criterion['status']}")
+    return '\n'.join(rows) + '\n'
 
 
 def export_result(output, result, contract):
@@ -200,6 +231,7 @@ def export_result(output, result, contract):
         'Joint inner_tip_isolated idéal ; guidage, étanchéité réelle et usure non validés.\n'
         'Aucune fréquence jouée, accessibilité toot ou robustesse certifiée.\n'
         'Un checkpoint conserve un témoin et des compteurs, pas un état de reprise du solveur.\n'
+        + _mounted_summary(candidate)
     ).encode(), budget_bytes=limit)
     manifest = {p.name:file_sha256(p) for p in output.iterdir()
                 if p.is_file() and not p.name.startswith('.pending-')}

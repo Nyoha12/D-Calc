@@ -1,0 +1,86 @@
+# Chaque repère doit convenir aux deux pavillons.
+schema_version: dcalc.profile_targets.v1
+variables:
+  - id: position_courte
+    fields: [configurations.court_compact.q.slide, configurations.court_large.q.slide]
+    unit: cm
+    bounds: [1, 5]
+  - id: position_longue
+    fields: [configurations.long_compact.q.slide, configurations.long_large.q.slide]
+    unit: cm
+    bounds: [6, 11]
+coverage: {kind: discrete}
+budgets:
+  candidates: 1
+  evaluations: 42
+  projections: 168
+  spectral_calls: 4000
+  segments: 120000
+  frequencies: 500000
+  frequency_segment_product: 80000000
+  seconds: 100
+  memory_mib: 650
+  output_mib: 40
+template:
+  schema_version: dcalc.design_request.v1
+  variables: []
+  modes:
+    - {id: m1, order: 1, window_hz: [30, 95]}
+  spectrum:
+    min_hz: 15
+    max_hz: 115
+    step_hz: 1
+    final_step_hz: 0.25
+    refinement_hz: 0.0001
+    h_cm: 2
+  budgets:
+    evaluations: 42
+    iterations: 3
+    variables: 8
+    frequencies: 4000
+    segments: 512
+    history: 42
+    seconds: 100
+    frequency_segment_product: 1000000
+  models: {loss_model: legacy, radiation_model: legacy}
+targets:
+  court_compact:
+    - id: premier_pic
+      observable: resonance_frequency
+      mode: m1
+      level: passive
+      target: {value: 61, unit: Hz}
+      unit: Hz
+      tolerance: {value: 0.15, unit: Hz}
+      role: hard
+      scope: {}
+  long_compact:
+    - id: premier_pic
+      observable: resonance_frequency
+      mode: m1
+      level: passive
+      target: {value: 59, unit: Hz}
+      unit: Hz
+      tolerance: {value: 0.15, unit: Hz}
+      role: hard
+      scope: {}
+  court_large:
+    - id: premier_pic
+      observable: resonance_frequency
+      mode: m1
+      level: passive
+      target: {value: 59.4, unit: Hz}
+      unit: Hz
+      tolerance: {value: 0.15, unit: Hz}
+      role: hard
+      scope: {}
+  long_large:
+    - id: premier_pic
+      observable: resonance_frequency
+      mode: m1
+      level: passive
+      target: {value: 57.4, unit: Hz}
+      unit: Hz
+      tolerance: {value: 0.15, unit: Hz}
+      role: hard
+      scope: {}

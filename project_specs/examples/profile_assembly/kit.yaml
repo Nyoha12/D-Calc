@@ -1,0 +1,59 @@
+# Un corps de 120 cm, deux repères de coulisse et deux pavillons amovibles.
+schema_version: dcalc.profile_kit.v1
+id: atelier
+pieces:
+  inner:
+    kind: tube
+    material_id: pvc_pressure
+    length: {value: 20, unit: cm}
+    inner_diameter: {value: 50, unit: mm}
+    outer_diameter: {value: 53, unit: mm}
+  outer:
+    kind: tube
+    material_id: pvc_pressure
+    length: {value: 16, unit: cm}
+    inner_diameter: {value: 54, unit: mm}
+    wall: {value: 2, unit: mm}
+  compact:
+    kind: fixed
+    material_id: pvc_pressure
+    segments:
+      - id: horn
+        kind: flare_conical
+        length: {value: 20, unit: cm}
+        diameter_in: {value: 54, unit: mm}
+        diameter_out: {value: 70, unit: mm}
+  large:
+    kind: fixed
+    material_id: pvc_pressure
+    segments:
+      - id: horn
+        kind: flare_powerlaw
+        profile_params: {power: 2.0}
+        length: {value: 30, unit: cm}
+        diameter_in: {value: 54, unit: mm}
+        diameter_out: {value: 86, unit: mm}
+blocks:
+  - kind: profile
+    include_bell: false
+    waists:
+      - {index: 1, start_cm: [25, 45]}
+      - {index: 2, diameter_mm: [31, 37]}
+  - id: slide
+    kind: telescope
+    inner: inner
+    outer: outer
+    orientation: inner_first
+    seal: inner_tip_isolated
+    min_overlap: {value: 5, unit: cm}
+  - id: outlet
+    kind: interchangeable
+    choices: [compact, large]
+configurations:
+  court_compact: {mount: {outlet: compact}, q: {slide: {value: 3, unit: cm}}}
+  long_compact: {mount: {outlet: compact}, q: {slide: {value: 9, unit: cm}}}
+  court_large: {mount: {outlet: large}, q: {slide: {value: 3, unit: cm}}}
+  long_large: {mount: {outlet: large}, q: {slide: {value: 9, unit: cm}}}
+paths:
+  - {id: glisse_compact, kind: affine, from: court_compact, to: long_compact}
+  - {id: glisse_large, kind: affine, from: court_large, to: long_large}
