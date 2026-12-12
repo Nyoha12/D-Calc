@@ -1,0 +1,6 @@
+schema: dcalc.assembly_study.v1
+registers:
+  - {binding: aigu, register: toot1}
+  - {binding: grave, register: toot1}
+  - {binding: haut, register: toot2}
+repeats: []
