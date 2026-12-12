@@ -152,12 +152,12 @@ def _waist_description(spans: Sequence[_ProfileSpan]) -> str:
     width = body[1].length_cm if len(body) == 3 else 0.0
     depth = first.inlet_cm - first.outlet_cm
     description = (
-        f" — col à partir de {start:.12g} cm, centre à {start + width / 2:.12g} cm, "
-        f"largeur {width:.12g} cm, réduction du diamètre de {depth:.12g} cm par rapport à l’entrée"
+        f" — col à partir de {start:.6g} cm, centre à {start + width / 2:.6g} cm, "
+        f"largeur {width:.6g} cm, réduction du diamètre de {depth:.6g} cm par rapport à l’entrée"
     )
     if bell:
         bell_start = sum(s.length_cm for s in body)
-        description += f", pavillon {bell} à partir de {bell_start:.12g} cm"
+        description += f", pavillon {bell} à partir de {bell_start:.6g} cm"
     return description
 
 
@@ -209,9 +209,13 @@ def profile_readout(result: Mapping[str, Any]) -> ProfileReadout | None:
 
     diameter, at = minimum
     count = len(parts)
+    # Keep comparison prose short for continuous coordinates. CSV and
+    # serialized designs retain their usual precision.
+    digits = 6 if marked else 12
     description = (
-        f"{position:.12g} cm ; {count} tronçon{'s' if count > 1 else ''} ; "
-        f"Ø entrée/sortie {inlet:.12g}/{end:.12g} cm ; Ø min. {diameter:.12g} cm à {at:.12g} cm"
+        f"{position:.{digits}g} cm ; {count} tronçon{'s' if count > 1 else ''} ; "
+        f"Ø entrée/sortie {inlet:.{digits}g}/{end:.{digits}g} cm ; "
+        f"Ø min. {diameter:.{digits}g} cm à {at:.{digits}g} cm"
     )
     if spans:
         description += _waist_description(spans)

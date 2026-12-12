@@ -24,6 +24,13 @@ def test_point_positions_from_segments_in_comparison(tmp_path):
     assert '99 cm' not in text and 'pavillon' not in text
 
 
+def test_continuous_positions_are_rounded_only_in_comparison_prose():
+    profile = profile_readout({'design': _design(76.0939793084, 5.03472177615)})
+    assert 'col à partir de 76.094 cm, centre à 78.6113 cm, largeur 5.03472 cm' in profile.description
+    assert '76.0939793084' not in profile.description
+    assert '76.0939793084' in profile.profile_cm
+
+
 def test_depth_uses_the_inlet_and_rejects_a_sloping_plateau():
     design = _design(30, 10)
     first, middle, last = design.segments

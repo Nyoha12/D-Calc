@@ -16,7 +16,7 @@ Pour calculer jusqu’à douze profils, en garder jusqu’à six au premier clas
 
 Les résultats se trouvent dans `results/waist_example/`.
 
-- `post_run_interpretation.txt` compare le début, le centre et la largeur du col ainsi que la réduction du diamètre par rapport à l’entrée. Ces cotes proviennent des tronçons effectivement évalués.
+- `post_run_interpretation.txt` compare le début, le centre et la largeur du col ainsi que la réduction du diamètre par rapport à l’entrée. Ces cotes proviennent des tronçons effectivement évalués. Le texte les arrondit à six chiffres significatifs pour la lecture. Le fichier JSON conserve les valeurs numériques complètes.
 - `top20_scores.csv` conserve le détail ordonné du profil dans `profile_cm`, y compris les diamètres aux raccords et le paramètre de courbure.
 - `optimizer_summary.json` conserve la configuration, les candidats et le bilan `search_coverage`. Lire `evaluations` et `distinct_bores` pour savoir combien d’essais et de formes distinctes ont réellement été obtenus.
 
