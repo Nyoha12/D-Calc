@@ -143,3 +143,32 @@ def test_new_grid_counts_real_offsets_not_scenario_names():
     assert paired == shifts(independent, dict(b=.5, c=1))
     assert paired != shifts(independent, dict(b=.5, c=-1))
     assert () == shifts(independent, dict(b=0, c=0))
+
+
+@pytest.mark.parametrize('bad', ['missing', 'optimistic', 'interval', 'ratio', 'cent', 'boolean'])
+def test_resolved_estimates_follow_all_three_peaks(bad):
+    import math
+    from didgeridoo_optimizer.tests.test_assembly_sensitivity import _passive
+
+    _, obs = _passive()
+    data = obs['acoustics']
+    for group in [data['peaks']] + [[m['peak'] for m in level['selected_modes'].values()]
+                                     for level in data['refinement_levels']]:
+        for peak in group:
+            hz = peak['frequency_hz']
+            peak.update(frequency_estimate_hz=.125, refinement_interval_hz=[hz-.125, hz+.125])
+    data['peaks'][0].update(frequency_hz=70.5, refinement_interval_hz=[70.375, 70.625])
+    specs, rows = obs['effective_request']['criteria'], obs['criteria']
+    specs[0]['tolerance'] = dict(value=30, unit='cent' if bad == 'cent' else 'Hz')
+    specs[1]['tolerance'] = dict(value=.1, unit='1')
+    rows[0]['convergence_estimate'] = 1200*.875/(math.log(2)*70) if bad == 'cent' else .875
+    rows[1]['convergence_estimate'] = (180/70)*(.375/180+.875/70)
+    robust._check_precision(obs)
+    if bad == 'missing':
+        rows[0].pop('convergence_estimate')
+    elif bad == 'interval':
+        data['peaks'][0]['refinement_interval_hz'][1] += .125
+    else:
+        rows[int(bad == 'ratio')]['convergence_estimate'] = False if bad == 'boolean' else 0.
+    with pytest.raises(ValueError, match='raffinement'):
+        robust._check_precision(obs)

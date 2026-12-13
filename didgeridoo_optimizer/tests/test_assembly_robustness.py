@@ -188,6 +188,15 @@ def test_no_passive_ranking_on_unknown_or_absent_obligations(tmp_path, options):
         assert result['nominal_best'] == []
 
 
+@pytest.mark.parametrize('index', [0, 1, 2])
+def test_resolved_passive_requires_a_convergence_estimate(tmp_path, index):
+    entry = _synthetic(tmp_path)
+    row = entry['result']['projections'][0]['criteria'][index]['observations'][0]
+    row['convergence_estimate'] = None
+    with pytest.raises(ValueError, match='tolérance'):
+        decide([entry])
+
+
 def test_zero_margin_is_a_finite_witness_but_no_continuum_proof(tmp_path):
     result = decide([_synthetic(tmp_path, frequency=73., continuous=True)])
     assert result['candidates'][0]['worst_margin'] == 0.

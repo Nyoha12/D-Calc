@@ -120,6 +120,7 @@ def _normalized(c, obs):
     margin = obs['margin']
     estimate = obs['convergence_estimate']
     _require(type(margin) in (float, int) and math.isfinite(margin) and obs['margin_unit'] == _NATIVE_UNITS[dimension]
+             and (estimate is not None or c['observable'] == 'geometry')
              and (estimate is None or type(estimate) in (float, int) and math.isfinite(estimate)
                   and (estimate == 0 or 0 < estimate < abs(margin)))
              and (obs['status'] == 'satisfied') == (margin >= 0)

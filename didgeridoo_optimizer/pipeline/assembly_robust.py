@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from copy import deepcopy
 from fractions import Fraction
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -15,7 +16,7 @@ from ..geometry.assemblies import exact_quantity
 from ..optimization import assembly_neighborhood, assembly_robustness
 from ..optimization.design_contract import integer, obj, read_request
 from ..reporting import tolerance_audit as native
-from ..reporting.assembly_sensitivity import read_sensitivity
+from ..reporting import assembly_sensitivity as sensitivity
 from ..reporting.regime_reference import safe_path
 
 _PATHS = {'config', 'assembly', 'request', 'tolerances', 'search', 'selected_dir'}
@@ -137,13 +138,70 @@ def _prefix(root, manifest, identity):
     return len(names)
 
 
+def _check_precision(observation):
+    """Check the existing ProjectionEvaluator estimate on the three assigned peaks.
+
+    This is a replay of recorded scalars, without re-running a spectral solve.
+    The sensitivity reader has already checked the assignments and values.
+    """
+    from .assembly_path import track_modes
+
+    request = observation['effective_request']
+    resolved = [(spec, row) for spec, row in zip(request['criteria'], observation['criteria'], strict=True)
+                if spec['observable'] in ('resonance_frequency', 'resonance_ratio')
+                and row['status'] in ('satisfied', 'violated')]
+    if not resolved:
+        return
+    recorded = observation['acoustics']
+    initial = track_modes(recorded['peaks'], {m['id']: m for m in request['modes']})
+    first, last = recorded['refinement_levels']
+    series = [initial, first['selected_modes'], last['selected_modes']]
+
+    def error(mode):
+        peaks = [s[mode]['peak'] for s in series]
+        for peak in peaks:
+            lo, hi = peak['refinement_interval_hz']
+            radius = peak['frequency_estimate_hz']
+            if (type(radius) not in (int, float) or not math.isfinite(radius) or radius < 0
+                    or radius != (hi - lo) / 2 or not lo <= peak['frequency_hz'] <= hi):
+                raise ValueError('Intervalle de raffinement incohérent')
+        a, b, c = [p['frequency_hz'] for p in peaks]
+        return max(abs(b - a), abs(c - b)) + sum(p['frequency_estimate_hz'] for p in peaks)
+
+    for spec, row in resolved:
+        if spec['observable'] == 'resonance_frequency':
+            expected = error(spec['mode'])
+        else:
+            top, bottom = spec['numerator'], spec['denominator']
+            expected = abs(row['value_si']) * (
+                error(top) / series[-1][top]['peak']['frequency_hz']
+                + error(bottom) / series[-1][bottom]['peak']['frequency_hz'])
+        if spec['tolerance']['unit'] == 'cent':
+            expected = 1200 * expected / (math.log(2) * row['value_si'])
+        estimate = row.get('convergence_estimate')
+        if type(estimate) not in (float, int) or estimate != expected:
+            raise ValueError('Estimation de convergence différente des raffinements')
+
+
+def _confirmed(output, plan):
+    # Use the same verified bytes for the sensitivity report and extra check.
+    try:
+        result, flags, components = sensitivity._verified(output, plan)
+        for observation in result['observations']:
+            _check_precision(observation)
+        return sensitivity._summarize(result, flags, components)
+    except (OSError, KeyError, TypeError, IndexError, AttributeError,
+            ArithmeticError, StopIteration, RecursionError) as exc:
+        raise ValueError('Audit de fabrication incohérent ou incomplet') from exc
+
+
 def _read(root, manifest, plans, identity):
     # A missing suffix means "unexamined". A partial trial is never a missing
     # suffix, a counterexample, or an invitation to overwrite its traces.
     count = _prefix(root, manifest, identity)
     entries = []
     for i, (c, plan) in enumerate(zip(manifest['candidates'], plans, strict=True)):
-        result = read_sensitivity(_source(_slot(root, c)), plan) if i < count else None
+        result = _confirmed(_source(_slot(root, c)), plan) if i < count else None
         entries.append(dict(id=c['id'], plan=plan, result=result))
     return entries, count
 
@@ -312,7 +370,7 @@ def _additional(candidate, plan, exported, prepared, result_dir):
     for key in ('config', 'materials', 'variant_rules'):
         if plan['input_files'].get(key) != other['input_files'].get(key):
             raise ValueError('Source différente de la recherche — ' + key)
-    result = read_sensitivity(_source(result_dir), other)
+    result = _confirmed(_source(result_dir), other)
     evidence = assembly_robustness.decide([dict(id=candidate, plan=other, result=result)])
     known = set(_shifts(plan['parsed']).values())
     offsets = _shifts(other['parsed'])

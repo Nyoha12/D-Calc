@@ -105,9 +105,10 @@ dans la tolérance. Tous les nombres sont arrondis après comparaison.
 
 Le pavillon large n'est pas monté dans les deux configurations compactes.
 Changer sa coupe y répète donc certains profils. Les 108 projections
-demandées incluent ces répétitions. Deux maillages permettent de contrôler
-la convergence numérique. Ils ne constituent pas une mesure de l'erreur
-physique du modèle. La marge de 0,01215 Hz reste faible et ne garantit
+demandées incluent ces répétitions. Pour chaque fréquence et rapport résolu, le lecteur vérifie l'estimation
+de convergence à partir du spectre initial et des deux raffinements enregistrés,
+y compris la conversion en cents. Ces contrôles numériques ne mesurent pas
+l'erreur physique du modèle. La marge de 0,01215 Hz reste faible et ne garantit
 aucun comportement entre les points essayés.
 
 ## Conserver le réglage et le contrôler de nouveau
