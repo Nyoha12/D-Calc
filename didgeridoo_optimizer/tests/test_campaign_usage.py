@@ -258,3 +258,24 @@ def test_unmatched_trajectory_is_not_a_timeout(tmp_path, damage):
     pins = _timeout(tmp_path, False, damage)
     with pytest.raises(ValueError):
         campaign_usage.read_usage(tmp_path, **pins)
+
+
+@pytest.mark.parametrize('mode, status', [
+    ('rejected', 'fit_rejected'), ('rejected', 'fit_reader_unconfirmed'),
+    ('partial', 'partial'), ('cached', 'complete'),
+])
+def test_reserved_fit_is_not_launched_work(tmp_path, mode, status):
+    def interrupted(result, execution, artifacts):
+        receipt = execution['children'][1]
+        receipt.update(launched=False, exit_code=None, timeout_or_error='child_timeout')
+        counts = result['counters']
+        counts.update(fits=0, children=counts['children'] - 1)
+        result['search']['history'][0]['units'][0]['status'] = status
+
+    pins = _bundle(tmp_path, mode, interrupted)
+    if status == 'fit_rejected':
+        assert campaign_usage.read_usage(tmp_path, **pins) == dict(
+            fits=0, trajectories=0, steps_charged=0, accepted_steps=0)
+    else:
+        with pytest.raises(ValueError, match='ajustement'):
+            campaign_usage.read_usage(tmp_path, **pins)

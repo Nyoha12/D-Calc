@@ -90,8 +90,8 @@ def _check_units(root, result, children, manifest, read):
     specs = {s['id']: s for s in plan['scenarios']}
     calls = [c for c in children if c['launched'] and c['kind'] == 'trajectory']
     trajectories = []
-    remaining_fits = {native.digest(c) for c in children if c['launched'] and c['kind'] == 'fit'}
-    fits = set()
+    remaining_fits = {native.digest(c): c['launched'] for c in children if c['kind'] == 'fit'}
+    fits = {}
     accepted = 0
     for row in result['search']['history']:
         for unit in row['units']:
@@ -99,8 +99,11 @@ def _check_units(root, result, children, manifest, read):
                 fit = native.digest(read(unit['fit'] + '/child.json'))
                 if fit not in remaining_fits:
                     raise ValueError('Reçu d’ajustement absent ou déjà affecté')
-                remaining_fits.remove(fit)
-                fits.add(unit['fit'])
+                fits[unit['fit']] = remaining_fits.pop(fit)
+            # A stop between reservation and process creation can leave a
+            # rejected fit directory. Its cached references also cost zero.
+            if not fits[unit['fit']] and (result['status'] != 'partial' or unit.get('status') != 'fit_rejected'):
+                raise ValueError('Reçu d’ajustement non lancé incompatible avec cette unité')
             spec = specs[unit['scenario']]
             cost = _scenario_cost(spec)
             before = _unit_steps(unit, cost, manifest, read, trajectories)
