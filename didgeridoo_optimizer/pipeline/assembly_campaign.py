@@ -13,7 +13,7 @@ from . import assembly_play as play
 from . import assembly_play_grid as grid
 from . import assembly_study as study
 from . import campaign_inputs, play_grid_stock, played_search
-from ..optimization import campaign_budget, comparison_budget
+from ..optimization import campaign_budget, campaign_order, comparison_budget
 from ..reporting import assembly_campaign as comparison, play_grid
 from ..reporting.played_search import file_sha256
 
@@ -22,7 +22,8 @@ _ROOT = played_search.ROOT
 
 
 def _modules():
-    paths = [Path(m.__file__).resolve() for m in (campaign_inputs, comparison, campaign_budget, grid, play_grid)]
+    modules = (campaign_inputs, comparison, campaign_budget, campaign_order, grid, play_grid)
+    paths = [Path(m.__file__).resolve() for m in modules]
     paths.extend([Path(__file__).resolve(), _ROOT / 'tools/assembly_campaign.py'])
     return {str(p.relative_to(_ROOT)): play._hash(p.read_bytes()) for p in paths}
 
@@ -136,19 +137,20 @@ def _next(view, queue):
                 requires_new_output_dir=True)
 
 
-def _summary(view, results, policy):
+def _summary(view, results, policy, *, order=None, caps=None):
     summary, decisions = _decisions(view, results)
     receipt, variants = view['receipt'], view['variants']
     prepared = {key: dict(path=v['prepared'], grid_sha256=v['grid_sha256'])
                 for key, v in variants.items() if v['prepared']}
     decision = comparison.compare(summary['decision'], decisions)
-    budget = campaign_budget.estimate(summary['budget'], decisions, prepared=list(prepared), policy=policy)
+    budget = campaign_budget.estimate(summary['budget'], decisions, prepared=list(prepared),
+                                      policy=policy, order=order, caps=caps)
     return dict(ok=True, status='report', schema='dcalc.assembly_campaign.report.v1',
                 comparison=str(view['folder']), comparison_sha256=play._hash(play._encode(receipt)),
                 passive_sha256=receipt['passive_sha256'], protocol_sha256=receipt['protocol_sha256'],
                 study_sha256=receipt['study']['sha256'], modules=dict(_LOADED), grids=prepared,
                 decision=decision, settings=summary['settings'], skipped=summary['skipped'],
-                budget=budget, next_action=_next(view, budget['queue']),
+                budget=budget, next_action=_next(view, budget['queue']) if campaign_budget.actionable(budget) else None,
                 physical_validation=False, continuous_robustness_certified=False, global_optimum_proven=False)
 
 
@@ -174,12 +176,12 @@ def _verify(view, inputs, evidence):
         raise ValueError('Sources du bilan modifiées')
 
 
-def report(*, comparison=None, grids=(), results=(), inventory=None, policy='complete'):
+def report(*, comparison=None, grids=(), results=(), inventory=None, policy='complete', order=None, caps=None):
     """Read exactly the declared native folders. Never create a job or run a player."""
     inputs = campaign_inputs.resolve(comparison=comparison, grids=grids, results=results, inventory=inventory)
     view = _prepare_view(inputs)
     studies, evidence = _read(view, inputs)
-    result = _summary(view, studies, policy)
+    result = _summary(view, studies, policy, order=order, caps=caps)
     _verify(view, inputs, evidence)
     return dict(result, inventory=inputs['source'], evidence=evidence)
 
@@ -198,6 +200,8 @@ def render(value):
         hint = 'préparer la grille' if action['operation'] == 'prepare' else 'examiner le point'
         lines.append(f"Suite proposée · {action['candidate']} · {action['point']} · {hint} "
                      f"avec {action['module']} {action['operation']} dans un nouveau dossier.")
+    elif value['budget']['queue']:
+        lines.append('Aucun point supplémentaire dans les plafonds demandés.')
     else:
         lines.append('Aucun autre point prévu avec cette politique.')
     lines.append('Bilan en lecture seule. Aucun calcul de jeu lancé.')

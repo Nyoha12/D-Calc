@@ -38,6 +38,19 @@ grids:
     text = invoke('--comparison', folder, '--grid', KEY, grid, '--policy', 'stop_on_violation', '--text')
     assert '432000' in text and KEY in text and 'candidate_003' in text
     assert 'Aucun calcul de jeu lancé' in text
+    assert 'window' not in result['budget']
+    limited = invoke('--inventory', inventory, '--order', 'grouped', '--max-points', '5',
+                     '--max-steps', '216000', '--max-fits', '4', '--max-trajectories', '8')
+    assert limited['decision'] == result['decision']
+    assert limited['next_action'] == result['next_action']
+    assert [r['candidate'] for r in limited['budget']['queue']] == ['candidate_001'] * 3 + [KEY] * 3
+    window = limited['budget']['window']
+    assert window['order'] == 'grouped'
+    assert window['within']['candidates'] == 3 and window['blocking_next'] == ['steps']
+    assert window['by_order']['grouped']['finished'] == ['candidate_001']
+    assert window['by_order']['focus']['finished'] == []
+    assert window['by_order']['interleaved']['nominals'] == ['candidate_001', KEY]
+    assert 'didgeridoo_optimizer/optimization/campaign_order.py' in limited['modules']
 
 
 def test_reject_foreign_summary_and_changed_unexamined_point(ready, tmp_path):
@@ -58,6 +71,8 @@ def test_reject_foreign_summary_and_changed_unexamined_point(ready, tmp_path):
 @pytest.mark.parametrize('args', [
     ('--comparison', 'one', '--comparison', 'two'),
     ('--inventory', 'one', '--inventory', 'two'),
+    ('--inventory', 'one', '--max-points', '0', '--max-points', '1'),
+    ('--comparison', 'one', '--order', 'focus', '--order', 'grouped'),
     ('--comparison', 'one', '--policy', 'complete', '--policy', 'stop_on_violation'),
 ])
 def test_no_silent_replacement(args):

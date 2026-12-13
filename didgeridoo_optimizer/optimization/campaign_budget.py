@@ -11,6 +11,7 @@ import re
 
 from ..geometry.tolerance_scenarios import MAX_SCENARIOS
 from ..nonlinear.passive_resonator import digest
+from . import campaign_order
 from .design_contract import identifier, integer
 from .played_search import LIMITS
 
@@ -110,7 +111,7 @@ def _inventory(key, grid, prepared):
     return [nominal] + [sid for sid in ids if sid != nominal]
 
 
-def _estimate(budget, grids, prepared, policy):
+def _estimate(budget, grids, prepared, policy, strategy, caps):
     _require(policy in ('complete', 'stop_on_violation'), 'politique de poursuite')
     _require(type(grids) is dict and 1 <= len(grids) <= 16, 'une à seize variantes requises')
     _require(not isinstance(prepared, (str, bytes)), 'liste de grilles préparées')
@@ -131,45 +132,51 @@ def _estimate(budget, grids, prepared, policy):
                              examined=list(grid['examined']), pending=list(grid['pending']),
                              planned_points=[], deferred_points=[], counterexamples=list(grid['counterexamples']))
 
-    # Interleave the full grid first. Re-reading a result only removes that
-    # pair, so repeated resumes cannot give the first variant all the turns.
-    for point in order:
-        for key, item in variants.items():
-            if point not in item['pending']:
-                continue
-            if policy == 'stop_on_violation' and item['counterexamples']:
-                item['deferred_points'].append(point)
-                continue
-            item['planned_points'].append(point)
-            queue.append(dict(candidate=key, point=point,
-                              needs_preparation=point != item['nominal'] and not item['prepared']))
+    unresolved = {key for key, grid in grids.items() if any(r['status'] == 'unresolved' for r in grid['rows'])}
+    schedule, window = campaign_order.plan(order, variants, unresolved, policy, strategy, caps, one)
+    for key, point in schedule:
+        item = variants[key]
+        item['planned_points'].append(point)
+        queue.append(dict(candidate=key, point=point,
+                          needs_preparation=point != item['nominal'] and not item['prepared']))
 
     for item in variants.values():
+        if policy == 'stop_on_violation' and item['counterexamples']:
+            item['deferred_points'] = [p for p in order if p in item['pending']]
         for label, count in zip(_TOTALS, (len(order), len(item['pending']), len(item['planned_points']),
                                           len(item['deferred_points'])), strict=True):
             item[label] = _scale(one, count)
     totals = {k: _scale(one, sum(v[k]['candidates'] for v in variants.values())) for k in _TOTALS}
+    if window is not None:
+        totals['window'] = window
     return dict(totals, policy=policy, protocol_sha256=budget['protocol_sha256'], per_point=one,
                 limits_per_job=dict(budget['limits_per_job']),
                 insufficient_for_one={key: list(missing) for key in grids if missing},
                 per_candidate=variants, queue=queue)
 
 
-def estimate(nominal_budget, grids, *, prepared=(), policy='complete'):
+def estimate(nominal_budget, grids, *, prepared=(), policy='complete', order=None, caps=None):
     """Plan candidate-point pairs from comparison_budget.estimate and play_grid.evaluate.
 
     The counter 'candidates' counts frozen programs, one per pair. All nominal
     programs already exist. Other points on unprepared grids are projections.
     Only the optional stop_on_violation policy can defer pending points.
+    An explicit order or cumulative caps adds a window over the full queue.
+    Every supplied study counts as one prescribed point, regardless of caches.
     """
     try:
-        return _estimate(nominal_budget, grids, prepared, policy)
+        return _estimate(nominal_budget, grids, prepared, policy, order, caps)
     except (KeyError, TypeError, IndexError, AttributeError, ArithmeticError, RecursionError) as exc:
         raise ValueError('Inventaire de campagne incomplet ou incohérent') from exc
 
 
+def actionable(value):
+    """Number of scheduled checks inside the optional cumulative envelope."""
+    return value['window']['within']['candidates'] if 'window' in value else len(value['queue'])
+
+
 def render(value):
-    """French summary, keeping the complete actionable queue in the JSON return."""
+    """French summary. Keep the full queue, even beyond an explicit cap."""
     def quantity(count, word):
         return f"{count} {word}" + ('s' if count > 1 else '')
 
@@ -196,7 +203,9 @@ def render(value):
     for key, missing in value['insufficient_for_one'].items():
         lines.append(key + ' · quotas insuffisants pour un passage sans cache · '
                      + ', '.join(labels[k] for k in missing))
-    if value['queue']:
+    if 'window' in value:
+        lines.extend(campaign_order.render(value['window']))
+    if actionable(value):
         first = value['queue'][0]
         action = 'préparer la grille' if first['needs_preparation'] else 'programme disponible'
         lines.append(f"Prochain point · {first['candidate']} / {first['point']} · {action}")

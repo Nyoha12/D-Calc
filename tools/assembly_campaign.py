@@ -14,6 +14,10 @@ ENTRY = Path(__file__).resolve()
 ENTRY_SHA = hashlib.sha256(ENTRY.read_bytes()).hexdigest()
 
 
+CAPS = {'points': 'points', 'fits': 'ajustements sans cache',
+        'trajectories': 'appels de trajectoire', 'steps': 'pas'}
+
+
 def _parser():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -25,6 +29,11 @@ def _parser():
                         metavar=('VARIANTE', 'POINT', 'DOSSIER'), help='Répéter pour chaque calcul terminé')
     parser.add_argument('--policy', choices=('complete', 'stop_on_violation'), action='append',
                         help='Tout prévoir ou différer les points restants en cas de violation obligatoire')
+    parser.add_argument('--order', choices=('interleaved', 'grouped', 'focus'), action='append',
+                        help='Alterner, terminer par variante ou prioriser après un tour nominal')
+    for key, label in CAPS.items():
+        parser.add_argument('--max-' + key, dest=key, action='append', type=int, metavar='N',
+                            help=f"Plafond cumulé de {label}, dossiers relus inclus")
     parser.add_argument('--text', action='store_true', help='Afficher la synthèse en français')
     return parser
 
@@ -33,13 +42,16 @@ def main(argv=None):
     args = vars(_parser().parse_args(argv))
     text = args.pop('text')
     try:
-        for field in ('comparison', 'inventory', 'policy'):
+        for field in ('comparison', 'inventory', 'policy', 'order', *CAPS):
             if args[field] is None:
                 del args[field]
             elif len(args[field]) == 1:
                 args[field] = args[field][0]
             else:
                 raise ValueError('Option répétée · ' + field)
+        caps = {k: args.pop(k) for k in CAPS if k in args}
+        if caps:
+            args['caps'] = caps
         if __name__ == '__main__' and 'numpy' not in sys.modules:
             for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
                 os.environ[name] = '1'
