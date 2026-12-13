@@ -15,6 +15,8 @@ Trois questions se lisent séparément.
 
 Un échec de tenue suffit pour écarter un candidat du bilan combiné, même si
 sa marge passive est la meilleure. Une variante jamais essayée reste visible.
+Pour suivre aussi les écarts de tous les candidats dans un même bilan,
+[comparer les grilles de jeu](ASSEMBLY_CAMPAIGN_01.md).
 Une observation facultative hors tolérance ne bloque aucune obligation.
 Si le jeu est entièrement en observation, le bilan reste descriptif même
 quand toutes les cotes sont bonnes. Un témoin combiné exige au moins une

@@ -45,6 +45,9 @@ répercute sur toutes les configurations qui l’utilisent. Un point avec
 plusieurs écarts simultanés reste une seule construction. D-Calc ne change
 ni la position de jeu ni le pavillon pour sauver un point qui échoue.
 
+Pour réunir les contrôles de toutes les variantes et planifier les points
+restants, utiliser [le bilan de campagne](ASSEMBLY_CAMPAIGN_01.md).
+
 ## Relire le nominal et ajouter les écarts
 
 Si le calcul nominal de cette variante existe déjà dans `$ROOT/jeu2`,
