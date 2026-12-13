@@ -167,6 +167,12 @@ def test_chunked_calls_and_quota_warnings_never_cancel_pending_work(tmp_path, ki
     assert value['limits_per_job'] == plan['job']['budgets']
     assert 'quotas insuffisants' in render(value) and '9 appels de trajectoire' in render(value)
     assert len(value['queue']) == 3 and value['deferred'] == dict.fromkeys(_cost(1), 0)
+    # A cumulative projection neither raises a job quota nor assumes a cache hit.
+    capped = estimate(budget, dict(test=_grid('test')), caps={'fits': 3, 'trajectories': 7})
+    assert capped['window']['within'] == dict(candidates=1, scenarios=2, fits_no_cache=2, trajectories=3, steps=192)
+    assert capped['window']['blocking_next'] == ['fits']
+    assert capped['limits_per_job'] == value['limits_per_job']
+    assert capped['insufficient_for_one'] == value['insufficient_for_one']
 
 
 def test_sixteen_stocks_sixty_four_corners_and_one_nominal_each(fixed_plans):

@@ -44,6 +44,20 @@ def test_common_protocol_and_one_remaining_witness(tmp_path, monkeypatch):
     assert [(v['candidate'], v['point']) for v in complete['budget']['queue']] == [
         (FIRST, SHORT), (KEY, SHORT), (FIRST, LONG)]
     assert complete['next_action']['arguments'] == ['--prepared', str(tmp_path / FIRST), '--point', SHORT]
+    # The cap includes the two nominal studies and the supplied long offset.
+    paused = flow._summary(view, readings, 'complete', order='focus', caps={'steps': 287999})
+    assert paused['decision'] == complete['decision']
+    assert paused['budget']['window']['within']['candidates'] == 0
+    assert paused['budget']['remaining'] == complete['budget']['remaining']
+    assert paused['next_action'] is None
+    assert 'Aucun point supplémentaire' in flow.render(paused)
+    assert 'Prochain point' not in flow.render(paused)
+    planned = flow._summary(view, readings, 'complete', order='focus', caps={'steps': 360000})
+    assert planned['decision'] == complete['decision']
+    assert planned['budget']['window']['by_order']['focus']['finished'] == [FIRST]
+    assert planned['budget']['window']['by_order']['interleaved']['finished'] == [KEY]
+    assert planned['next_action'] == complete['next_action']
+    assert [r['candidate'] for r in planned['budget']['queue']] == [FIRST, FIRST, KEY]
     for point in (LONG, SHORT):
         readings[FIRST][point] = _samples(variants[FIRST], point, 70., 70.05)
     result = flow._summary(view, readings, 'stop_on_violation')
@@ -54,6 +68,9 @@ def test_common_protocol_and_one_remaining_witness(tmp_path, monkeypatch):
     assert [r['id'] for r in result['decision']['candidates']] == [FIRST, KEY, REJECTED]
     assert all(not result[k] for k in ('physical_validation', 'continuous_robustness_certified',
                                        'global_optimum_proven'))
+    exhausted = flow._summary(view, readings, 'complete', order='focus', caps={'steps': 360000})
+    assert exhausted['decision'] == result['decision'] and exhausted['next_action'] is None
+    assert exhausted['budget']['window']['beyond']['candidates'] == 1
     assert FIRST in flow.render(result) and LONG in flow.render(result)
     with pytest.raises(ValueError, match='affectée'):
         flow._summary(view, {FIRST: {CENTER: readings[KEY][CENTER]}}, 'complete')
