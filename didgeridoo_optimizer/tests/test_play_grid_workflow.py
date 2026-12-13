@@ -114,6 +114,7 @@ def test_launch_is_single_explicit_and_frozen(ready, tmp_path, monkeypatch):
     assert calls == []
     result = grid.run(folder, SHORT, tmp_path / 'one')
     assert result['status'] == 'partial' and result['study_conforming'] is None
+    assert 'Point à examiner' in grid.render(result) and 'avec report' not in grid.render(result)
     assert calls == [str(Path(summary['jobs'][SHORT]) / 'job.json')]
 
 

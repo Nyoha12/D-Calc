@@ -32,7 +32,7 @@ def _save(path, value):
     return path
 
 
-def _setup(folder, descriptive=False):
+def _setup(folder, descriptive=False, *, extra_pitch=False):
     request = yaml.safe_load((AP / 'fixed_request.yaml').read_text())
     request['variables'] = []
     program = AP / 'fixed_repeat.yaml'
@@ -50,6 +50,16 @@ def _setup(folder, descriptive=False):
         for group in declarations['repeats']:
             group['role'] = 'observe'
         spec = _save(folder / 'study.json', declarations)
+    if extra_pitch:
+        controls = yaml.safe_load(program.read_text())
+        for s in controls['scenarios']:
+            template = yaml.safe_load((AP / s['template']).read_text())
+            if s['id'] == 'essai':
+                template['criteria'].append(dict(
+                    id='controle_libre', observable='played_frequency', windows=['late'], role='hard',
+                    target=dict(value=70.3, unit='Hz'), tolerance=dict(value=5, unit='cent')))
+            (folder / s['template']).write_text(yaml.safe_dump(template, sort_keys=False))
+        program = _save(folder / 'program.json', controls)
     config = FIXED / 'config.yaml'
     target = _save(folder / 'request.json', request)
     job = folder / 'audit'
@@ -186,6 +196,18 @@ def test_static_screen_is_examined_but_never_counted_as_an_acquisition(grid):
     assert value['pending'] == [PLUS] and not value['rows'][1]['acquired']
     assert value['rows'][1]['game']['violations'][0]['axis'] == 'static'
     assert 'Rejet statique avant acquisition' in render(value)
+
+
+def test_unbound_pitch_retains_its_simulated_value_without_borrowing_a_register(tmp_path):
+    decision, points, report = _setup(tmp_path, extra_pitch=True)
+    value = evaluate(decision, STOCK, points, {ZERO: report(ZERO)})
+    row = value['rows'][0]
+    assert row['status'] == 'violated' and not value['witness_on_tested_grid']
+    control, = row['blocking_controls']
+    assert control['id'] == 'controle_libre' and control['observable'] == 'played_frequency'
+    assert control['value_si'] == 70. and control['margin'] == pytest.approx(5 - 1200 * log2(70.3 / 70))
+    assert all(p['binding'] != control['id'] for p in row['game']['pitches'])
+    assert 'essai/controle_libre · late · 70 Hz · marge -' in render(value)
 
 
 def test_description_only_never_grants_a_witness(tmp_path):

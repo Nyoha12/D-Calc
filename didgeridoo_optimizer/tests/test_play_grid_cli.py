@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from didgeridoo_optimizer.tests.test_play_grid_workflow import compare_at, KEY, CENTER, LONG
+from didgeridoo_optimizer.tests.test_play_grid_workflow import compare_at, ready, KEY, CENTER, LONG
 
 
 def invoke(*args, expected=0):
@@ -14,7 +14,7 @@ def invoke(*args, expected=0):
     return result.stdout if '--text' in args else json.loads(result.stdout)
 
 
-def test_cli_checks_whole_grid_and_refuses_unrelated_result(tmp_path):
+def test_cli_prepares_and_checks_whole_grid(tmp_path):
     comparison, source = compare_at(tmp_path)
     folder = tmp_path / 'grid'
     args = ['prepare', '--comparison', comparison, '--candidate', KEY, '--output-dir', folder]
@@ -25,6 +25,13 @@ def test_cli_checks_whole_grid_and_refuses_unrelated_result(tmp_path):
     assert created['jobs'][CENTER] == source['jobs'][KEY]
     common = ['--prepared', folder]
     assert invoke('check', *common) == dict(created, status='checked')
+    # An offset job must never be treated as its own passive comparison.
+    assert invoke('check', '--prepared', Path(created['jobs'][LONG]), expected=2)['status'] == 'refused'
+
+
+def test_cli_checks_whole_grid_and_refuses_unrelated_result(ready, tmp_path):
+    comparison, _, folder, created = ready
+    common = ['--prepared', folder]
     report = invoke('report', *common)
     assert report['decision'] == created['decision'] and report['evidence'] == {}
     text = invoke('report', *common, '--text')
@@ -33,5 +40,3 @@ def test_cli_checks_whole_grid_and_refuses_unrelated_result(tmp_path):
     dest = tmp_path / 'output'
     assert invoke('run', *common, '--point', 'absent', '--output-dir', dest, expected=2)['status'] == 'refused'
     assert not dest.exists()
-    # An offset job must never be treated as its own passive comparison.
-    assert invoke('check', '--prepared', Path(created['jobs'][LONG]), expected=2)['status'] == 'refused'

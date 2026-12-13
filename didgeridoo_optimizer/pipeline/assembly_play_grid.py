@@ -231,8 +231,10 @@ def report(prepared, *, results=()):
 
 def render(value):
     if 'native' in value:
+        hint = ('Relire le dossier avec report pour examiner les obligations.' if value['ok'] else
+                'Point à examiner. Seuls les calculs terminés peuvent être joints au bilan.')
         return (f"{value['candidate']} · {value['point']} · calcul natif {value['status']} · "
-                f"{value['native']['output']}\nRelire le dossier avec report pour examiner les obligations.")
+                f"{value['native']['output']}\n{hint}")
     lines = [decision.render(value['decision']), variation.render(value['variation'])]
     budget = value['budget']
     for title, key in [('Ensemble de la grille', 'at_maximum'), ('Reste à examiner', 'remaining')]:

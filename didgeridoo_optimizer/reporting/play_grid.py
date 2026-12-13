@@ -88,10 +88,11 @@ def _evidence(result, obligations):
         status = 'descriptive'
     # Retain native scalar values of blocking controls (e.g. pressure) in
     # their own units. They never contribute to a new aggregate score.
-    controls = [{k: r[k] for k in ('id', 'scenario', 'window', 'status', 'value_si', 'unit_si',
+    bound = {i for binding in row['bindings'] for i in binding['row_indices']}
+    controls = [{k: r[k] for k in ('id', 'scenario', 'window', 'observable', 'status', 'value_si', 'unit_si',
                                     'margin', 'margin_unit')}
-                for r in row['criteria'] if r['kind'] == 'played' and r['role'] == 'hard'
-                and r['observable'] not in ('played_frequency', 'frequency_ratio') and r['status'] != 'pass']
+                for i, r in enumerate(row['criteria']) if r['kind'] == 'played' and r['role'] == 'hard'
+                and i not in bound and r['observable'] != 'frequency_ratio' and r['status'] != 'pass']
     return signature, game, status, row['units_complete'], controls
 
 
