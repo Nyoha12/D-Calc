@@ -190,3 +190,49 @@ def test_limits_count_union_and_per_candidate_before_visiting_extra_path(tmp_pat
 
     with pytest.raises(ValueError, match='Trop'):
         inputs.resolve(comparison=tmp_path, grids=overflow())
+
+
+def test_prior_attempts_and_one_result_share_a_point_but_never_a_directory(folders):
+    first, second = folders / 'essai1', folders / 'essai2'
+    first.mkdir()
+    second.mkdir()
+    data = _inventory()
+    data['attempts'] = [dict(candidate='A', point='coupe_1', directory='../' + d.name)
+                        for d in (first, second)]
+    file = folders / 'inventaires/suivi.json'
+    file.write_text(json.dumps(data))
+    value = inputs.resolve(inventory=file)
+    assert value['attempts'] == {'A': {'coupe_1': [str(first), str(second)]}}
+    assert value['results'] == _expected(folders)['results']
+    assert inputs.verify(value) is None
+    with pytest.raises(ValueError, match='combinés'):
+        inputs.resolve(inventory=file, attempts=iter([('A', 'coupe_1', first)]))
+    for bad in (None, {}, [dict(data['attempts'][0], fits=100)],
+                [*data['attempts'], data['attempts'][1]], [data['results'][0]]):
+        file.write_text(json.dumps(dict(data, attempts=bad)))
+        with pytest.raises(ValueError):
+            inputs.resolve(inventory=file)
+    opts = dict(comparison=folders / 'comparaison', results=[('A', 'coupe_1', folders / 'résultat')])
+    direct = inputs.resolve(**opts, attempts=(('A', 'coupe_1', d) for d in [first, second]))
+    assert direct['attempts'] == value['attempts']
+    assert inputs.verify(direct) is None
+    first.rename(folders / 'déplacé')
+    first.symlink_to(folders / 'déplacé', target_is_directory=True)
+    with pytest.raises(ValueError):
+        inputs.verify(direct)
+
+
+def test_attempt_counts_are_bounded_with_results(tmp_path):
+    runs = []
+    for i in range(65):
+        path = tmp_path / str(i)
+        path.mkdir()
+        runs.append(('A', f'p{i}', path))
+    with pytest.raises(ValueError, match='65 points'):
+        inputs.resolve(comparison=tmp_path, results=runs[:60], attempts=runs[60:] + [('A', 'extra', None)])
+    with pytest.raises(ValueError, match='16 variantes'):
+        inputs.resolve(comparison=tmp_path, results=[(f'v{i}', 'point', line[2])
+                                                     for i, line in enumerate(runs[:16])],
+                       attempts=[('extra', 'point', None)])
+    with pytest.raises(ValueError, match='Trop'):
+        list(inputs._rows([{}] * 1041, inputs._RESULT, True, 'attempts'))

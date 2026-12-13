@@ -27,6 +27,11 @@ def _parser():
                         metavar=('VARIANTE', 'GRILLE'), help='Répéter pour chaque grille préparée')
     parser.add_argument('--result', dest='results', action='append', nargs=3, default=[],
                         metavar=('VARIANTE', 'POINT', 'DOSSIER'), help='Répéter pour chaque calcul terminé')
+    parser.add_argument('--attempt', dest='attempts', action='append', nargs=3, default=[],
+                        metavar=('VARIANTE', 'POINT', 'DOSSIER'),
+                        help='Dossier partiel clôturé à comptabiliser sans verdict de jeu')
+    parser.add_argument('--retry-attempts', dest='retry_attempts', action='append_const', const=True,
+                        help='Reproposer les points déjà tentés qui restent à examiner, sans effacer leur coût')
     parser.add_argument('--policy', choices=('complete', 'stop_on_violation'), action='append',
                         help='Tout prévoir ou différer les points restants en cas de violation obligatoire')
     parser.add_argument('--order', choices=('interleaved', 'grouped', 'focus'), action='append',
@@ -42,13 +47,13 @@ def main(argv=None):
     args = vars(_parser().parse_args(argv))
     text = args.pop('text')
     try:
-        for field in ('comparison', 'inventory', 'policy', 'order', *CAPS):
+        for field in ('comparison', 'inventory', 'policy', 'order', 'retry_attempts', *CAPS):
             if args[field] is None:
                 del args[field]
             elif len(args[field]) == 1:
                 args[field] = args[field][0]
             else:
-                raise ValueError('Option répétée · ' + field)
+                raise ValueError('Option répétée · ' + field.replace('_', '-'))
         caps = {k: args.pop(k) for k in CAPS if k in args}
         if caps:
             args['caps'] = caps

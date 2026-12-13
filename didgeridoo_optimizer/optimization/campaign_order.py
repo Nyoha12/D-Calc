@@ -57,21 +57,31 @@ def _coverage(variants, prefix):
                 finished=[k for k, item in variants.items() if len(added[k]) == len(item['pending'])])
 
 
-def plan(points, variants, unresolved, policy, order, caps, unit):
+def plan(points, variants, unresolved, policy, order, caps, unit, *, attempted=None):
     """Return a full queue and an optional cumulative budget projection."""
     pending = {k: set(v['pending']) for k, v in variants.items()}
     failed = {k for k, v in variants.items() if v['counterexamples']}
+    held = {(key, point) for key, item in variants.items() for point in item.get('held_points', ())}
+
+    def schedule(mode):
+        # Rank the original pending grids first. A hold cannot improve the
+        # priority of a variant or make it look complete in the projection.
+        sequence = pairs(points, pending, failed, unresolved, policy, mode)
+        return [pair for pair in sequence if pair not in held]
+
     if order is None and caps is None:
-        return pairs(points, pending, failed, unresolved, policy, 'interleaved'), None
+        return schedule('interleaved'), None
     if caps is not None and (type(caps) is not dict or not caps or caps.keys() - _COUNTERS.keys()):
         raise ValueError('Plafonds de campagne invalides')
     caps = dict(caps or {})
     for name, value in caps.items():
         integer(value, 0, 2**53 - 1, name)
     order = 'interleaved' if order is None else order
-    queue = pairs(points, pending, failed, unresolved, policy, order)
+    queue = schedule(order)
     examined = sum(len(v['examined']) for v in variants.values())
-    capacity = {k: limit // unit[_COUNTERS[k]] for k, limit in caps.items()}
+    # Subtract exact debits before rounding down to additional full points.
+    capacity = {k: (limit - (attempted[k] if attempted else 0)) // unit[_COUNTERS[k]]
+                for k, limit in caps.items()}
     size = max(0, min([len(queue)] + [n - examined for n in capacity.values()]))
 
     def cost(n):
@@ -79,12 +89,15 @@ def plan(points, variants, unresolved, policy, order, caps, unit):
 
     comparison = {}
     for mode in ORDERS:
-        schedule = queue if mode == order else pairs(points, pending, failed, unresolved, policy, mode)
-        comparison[mode] = _coverage(variants, schedule[:size])
-    return queue, dict(order=order, caps=caps, examined=cost(examined), within=cost(size),
-                       beyond=cost(len(queue) - size), by_order=comparison,
-                       already_exceeded=[k for k, n in capacity.items() if n < examined],
-                       blocking_next=[k for k, n in capacity.items() if size < len(queue) and n <= examined + size])
+        sequence = queue if mode == order else schedule(mode)
+        comparison[mode] = _coverage(variants, sequence[:size])
+    window = dict(order=order, caps=caps, examined=cost(examined), within=cost(size),
+                  beyond=cost(len(queue) - size), by_order=comparison,
+                  already_exceeded=[k for k, n in capacity.items() if n < examined],
+                  blocking_next=[k for k, n in capacity.items() if size < len(queue) and n <= examined + size])
+    if attempted:
+        window['attempted'] = dict(attempted)
+    return queue, window
 
 
 def render(window):
@@ -95,14 +108,18 @@ def render(window):
     lines = ['Ordre choisi · ' + _LABELS[window['order']]]
     if window['caps']:
         limits = ', '.join(f"{_UNITS[k]} {n}" for k, n in window['caps'].items())
-        lines.append('Plafonds cumulés · ' + limits + ' · dossiers relus inclus au coût prescrit')
+        lines.append('Plafonds cumulés · ' + limits + ' · études complètes incluses au coût prescrit')
+    if 'attempted' in window:
+        paid = window['attempted']
+        lines.append(f"Tentatives partielles débitées · passages {paid['points']} · ajustements {paid['fits']} "
+                     f"· appels de trajectoire {paid['trajectories']} · pas {paid['steps']}")
     n = window['within']
     lines.append(f"Points relus · {window['examined']['candidates']} · supplémentaires prévus · {n['candidates']} "
                  f"· hors enveloppe · {window['beyond']['candidates']}")
     lines.append(f"Travail supplémentaire · ajustements sans cache {n['fits_no_cache']} "
                  f"· appels de trajectoire {n['trajectories']} · pas {n['steps']}")
     if window['already_exceeded']:
-        lines.append('Dossiers relus déjà au-delà des plafonds · ' + labels(window['already_exceeded']))
+        lines.append('Plafonds déjà dépassés · ' + labels(window['already_exceeded']))
     if window['blocking_next']:
         lines.append('Plafonds empêchant un point de plus · ' + labels(window['blocking_next']))
     lines.append('Couverture projetée, dossiers relus inclus. Refaire le bilan après chaque résultat.')

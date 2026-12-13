@@ -100,8 +100,13 @@ def test_nominal_reuse_without_grid_and_fresh_closure_check(ready, tmp_path, mon
     # Exercise the report pipeline behind a controlled acquisition boundary.
     # An empty marker alone is refused by the real reader in the CLI tests.
     monkeypatch.setattr(flow.study, 'read_study', fixture)
+    monkeypatch.setattr(flow.campaign_usage, 'read_usage', lambda root, **kwargs: dict(
+        fits=1, trajectories=2, steps_charged=72000, accepted_steps=72000))
     result = flow.report(**opts)
     assert calls == [roots[FIRST], roots[KEY]]
+    assert result['usage']['complete'] == result['usage']['total'] == dict(
+        runs=2, fits=2, trajectories=4, steps_charged=144000, accepted_steps=144000)
+    assert result['usage']['partial']['runs'] == 0 and result['attempts'] == []
     assert result['evidence'][KEY][CENTER]['path'] == str(roots[KEY])
     assert result['budget']['remaining']['steps'] == 288000
     assert result['next_action']['operation'] == 'prepare'

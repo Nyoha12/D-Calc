@@ -59,6 +59,8 @@ def test_reject_foreign_summary_and_changed_unexamined_point(ready, tmp_path):
     (tmp_path / 'report.json').write_text(json.dumps(source))
     args = ['--comparison', folder]
     assert invoke(*args, '--result', KEY, CENTER, tmp_path, expected=2)['status'] == 'refused'
+    assert invoke(*args, '--attempt', KEY, CENTER, tmp_path, expected=2)['status'] == 'refused'
+    assert invoke(*args, '--attempt', KEY, SHORT, tmp_path, expected=2)['status'] == 'refused'
     path = Path(summary['jobs'][SHORT]) / 'scenario_1.json'
     original = path.read_bytes()
     try:
@@ -73,6 +75,7 @@ def test_reject_foreign_summary_and_changed_unexamined_point(ready, tmp_path):
     ('--inventory', 'one', '--inventory', 'two'),
     ('--inventory', 'one', '--max-points', '0', '--max-points', '1'),
     ('--comparison', 'one', '--order', 'focus', '--order', 'grouped'),
+    ('--comparison', 'one', '--retry-attempts', '--retry-attempts'),
     ('--comparison', 'one', '--policy', 'complete', '--policy', 'stop_on_violation'),
 ])
 def test_no_silent_replacement(args):
