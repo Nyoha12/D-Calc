@@ -25,31 +25,61 @@ def _labels(registers, links):
     return labels
 
 
-def _group(spec, links, labels, scenarios, windows):
+def repeat_declarations(repeats, registers, links):
+    """Contrôles du JOB possibles avant le chargement des scénarios."""
+    rt.unique(repeats, 'groupes de répétabilité', 64)
+    links = played_intervals._index(links)
+    labels = _labels(registers, links)
+    groups, seen, count = [], set(), 0
+    for spec in repeats:
+        rt.exact(spec, {'id', 'role', 'max_spread_cents', 'points'}, 'groupe de répétabilité')
+        name = spec['id']
+        limit = number(spec['max_spread_cents'], 'étendue maximale en cents')
+        if limit < 0 or spec['role'] not in ('hard', 'observe'):
+            raise ValueError(f'{name} — limite négative ou rôle inconnu')
+        if type(spec['points']) is not list or len(spec['points']) < 2:
+            raise ValueError('Au moins deux points distincts requis')
+        count += len(spec['points'])
+        if count > 512:
+            raise ValueError('Au plus 512 références aux fenêtres par étude')
+        reference = None
+        for point in spec['points']:
+            rt.exact(point, {'binding', 'window'}, 'point de répétabilité')
+            binding = identifier(point['binding'], 'liaison')
+            window = identifier(point['window'], 'fenêtre')
+            link = links.get(binding)
+            if not link or window not in link['windows']:
+                raise ValueError(f'{name} — liaison ou fenêtre non déclarée')
+            identity = (link['configuration'], labels[binding], target_quantity(link['target'], 'frequency'))
+            if reference is None:
+                reference = identity
+            if reference != identity:
+                raise ValueError(f'{name} — montage, registre et hauteur cible communs requis')
+        key = frozenset((p['binding'], p['window']) for p in spec['points'])
+        if len(key) != len(spec['points']) or key in seen:
+            raise ValueError('Point ou groupe de répétabilité répété')
+        seen.add(key)
+        groups.append(dict(spec, configuration=reference[0], register=reference[1],
+                           target_hz=reference[2], max_spread_cents=limit))
+    return links, groups
+
+
+def _group(spec, links, scenarios, windows):
     """Une histoire tient compte des contrôles effectifs jusqu'à la fenêtre."""
     name = spec['id']
-    limit = number(spec['max_spread_cents'], 'étendue maximale en cents')
-    if limit < 0 or spec['role'] not in ('hard', 'observe'):
-        raise ValueError(f'{name} — limite négative ou rôle inconnu')
     points, tracks, ranges = [], {}, {}
-    reference = None
+    observation = None
     for point in spec['points']:
-        rt.exact(point, {'binding', 'window'}, 'point de répétabilité')
-        binding = identifier(point['binding'], 'liaison')
-        window = identifier(point['window'], 'fenêtre')
-        link = links.get(binding)
-        if not link or window not in link['windows']:
-            raise ValueError(f'{name} — liaison ou fenêtre non déclarée')
+        link, window = links[point['binding']], point['window']
         sid = link['scenario']
         if (sid not in scenarios or scenarios[sid]['configuration'] != link['configuration']
                 or window not in windows[sid]):
             raise ValueError(f'{name} — scénario, montage ou fenêtre incohérents')
-        target = target_quantity(link['target'], 'frequency')
-        identity = (link['configuration'], labels[binding], target, scenarios[sid]['template']['observation'])
-        if reference is None:
-            reference = identity
-        if reference != identity:
-            raise ValueError(f'{name} — montage, registre, hauteur cible et protocole communs requis')
+        protocol = scenarios[sid]['template']['observation']
+        if not points:
+            observation = protocol
+        if observation != protocol:
+            raise ValueError(f'{name} — protocole commun requis')
 
         # L'horloge absolue et les contrôles natifs fusionnent les plateaux
         # identiques, même si les noms ou la suite du scénario diffèrent.
@@ -66,32 +96,16 @@ def _group(spec, links, labels, scenarios, windows):
         basis = 'within_trajectory' if len(tracks) == 1 else 'trajectory_control_change'
     else:
         basis = 'shared_history' if len(tracks) == 1 else 'across_controls'
-    return dict(id=name, role=spec['role'], configuration=reference[0], register=reference[1],
-                target_hz=reference[2], max_spread_cents=limit, points=points, basis=basis)
+    return dict(id=name, role=spec['role'], configuration=spec['configuration'], register=spec['register'],
+                target_hz=spec['target_hz'], max_spread_cents=spec['max_spread_cents'], points=points, basis=basis)
 
 
 def _compile(repeats, registers, plan, manifest):
-    rt.unique(repeats, 'groupes de répétabilité', 64)
-    links = played_intervals._index(manifest['links'])
-    labels = _labels(registers, links)
+    links, groups = repeat_declarations(repeats, registers, manifest['links'])
     rt.unique(plan['scenarios'], 'scénarios', LIMITS['scenarios'], 1)
     scenarios = {s['id']: s for s in plan['scenarios']}
-    windows = {sid: played_bindings._windows(s) for sid, s in scenarios.items()} if repeats else {}
-    groups, seen, count = [], set(), 0
-    for spec in repeats:
-        rt.exact(spec, {'id', 'role', 'max_spread_cents', 'points'}, 'groupe de répétabilité')
-        if type(spec['points']) is not list or len(spec['points']) < 2:
-            raise ValueError('Au moins deux points distincts requis')
-        count += len(spec['points'])
-        if count > 512:
-            raise ValueError('Au plus 512 références aux fenêtres par étude')
-        group = _group(spec, links, labels, scenarios, windows)
-        key = frozenset((p['binding'], p['window']) for p in group['points'])
-        if key in seen:
-            raise ValueError('Groupe de répétabilité répété')
-        seen.add(key)
-        groups.append(group)
-    return links, groups
+    windows = {sid: played_bindings._windows(s) for sid, s in scenarios.items()} if groups else {}
+    return links, [_group(group, links, scenarios, windows) for group in groups]
 
 
 def validate_repeats(repeats, registers, plan, manifest):
@@ -145,18 +159,13 @@ def _evaluate(group, links, rows, verified, complete):
                 missing_count=missing, **span)
 
 
-def repeat_evidence(repeats, registers, plan, manifest, report):
-    """Résumer les points déclarés d'un rapport complet déjà relu par read_program."""
+def repeat_checker(repeats, registers, plan, manifest, *, mandatory_only=False):
+    """Compiler tout le protocole une fois, puis juger un candidat à la fois."""
     links, groups = _compile(repeats, registers, plan, manifest)
-    if (type(report) is not dict or report.get('ok') is not True or report.get('status') != 'complete'
-            or report.get('physical_validation') is not False):
-        raise ValueError('Rapport de jeu confirmé requis')
-    candidates = report.get('candidates')
-    if type(candidates) is not list or not 1 <= len(candidates) <= LIMITS['candidates']:
-        raise ValueError('Inventaire des candidats invalide')
-    results = []
-    for position, candidate in enumerate(candidates, 1):
-        cid = integer(candidate['candidate'], position, position, 'numéro du candidat')
+    if mandatory_only:
+        groups = [g for g in groups if g['role'] == 'hard']
+
+    def check(candidate):
         verified = candidate['verified_scenarios']
         if type(verified) is not list or len({identifier(k, 'scénario') for k in verified}) != len(verified):
             raise ValueError('Liste des scénarios vérifiés ambiguë')
@@ -166,8 +175,24 @@ def repeat_evidence(repeats, registers, plan, manifest, report):
             target = target_quantity(links[binding]['target'], 'frequency')
             if number(row.get('target_si'), 'cible jouée') != target:
                 raise ValueError('Cible de jeu incohérente')
-        evidence = [_evaluate(g, links, rows, verified if complete else [], complete) for g in groups]
-        results.append(dict(candidate=cid, groups=evidence))
+        return [_evaluate(g, links, rows, verified if complete else [], complete) for g in groups]
+
+    return check
+
+
+def repeat_evidence(repeats, registers, plan, manifest, report):
+    """Résumer les points déclarés d'un rapport complet déjà relu par read_program."""
+    check = repeat_checker(repeats, registers, plan, manifest)
+    if (type(report) is not dict or report.get('ok') is not True or report.get('status') != 'complete'
+            or report.get('physical_validation') is not False):
+        raise ValueError('Rapport de jeu confirmé requis')
+    candidates = report.get('candidates')
+    if type(candidates) is not list or not 1 <= len(candidates) <= LIMITS['candidates']:
+        raise ValueError('Inventaire des candidats invalide')
+    results = []
+    for position, candidate in enumerate(candidates, 1):
+        cid = integer(candidate['candidate'], position, position, 'numéro du candidat')
+        results.append(dict(candidate=cid, groups=check(candidate)))
     return dict(candidates=results, physical_validation=False, independence_established=False)
 
 

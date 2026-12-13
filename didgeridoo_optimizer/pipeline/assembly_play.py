@@ -52,8 +52,12 @@ def _inputs(config, assembly, request, program, selected_dir):
 
 def _compile(paths, folder):
     raw, program = played_search._source(paths['program'])
-    obj(raw, FIELDS | {'witness_policy'}, 'programme', FIELDS)
-    guided = 'witness_policy' in raw
+    obj(raw, FIELDS | {'witness_policy', 'study'}, 'programme', FIELDS)
+    policy = raw.get('witness_policy')
+    if 'witness_policy' in raw and policy not in ('program', 'study'):
+        raise ValueError('witness_policy exige program ou study')
+    if ('study' in raw) != (policy == 'study'):
+        raise ValueError('Le fichier study et witness_policy study sont requis ensemble')
     if raw['schema'] != SCHEMA or raw['mode'] not in ('search', 'selected'):
         raise ValueError('Version ou mode de programme inconnu')
     if (paths['selected_dir'] is not None) != (raw['mode'] == 'selected'):
@@ -80,10 +84,15 @@ def _compile(paths, folder):
     validate_intervals(raw['comparisons'], result['links'])
     needs_joint_stop = (raw['mode'] == 'search' and raw['search']['stop_on_witness'] and
                         any(x['role'] == 'hard' for x in raw['comparisons']))
-    if guided and (raw['witness_policy'] != 'program' or not needs_joint_stop):
+    if policy == 'study':
+        if raw['mode'] != 'search' or not raw['search']['stop_on_witness'] or 'starts' in raw['search']:
+            raise ValueError('witness_policy study exige search et stop_on_witness actif, sans starts')
+        study_path = played_search._relative(Path(paths['program']).parent, raw['study'])
+        study, study_source = played_search._source(study_path)
+    if policy == 'program' and not needs_joint_stop:
         raise ValueError('witness_policy exige program, search, stop_on_witness actif '
                          'et une comparaison obligatoire entre montages')
-    if needs_joint_stop and not guided:
+    if needs_joint_stop and policy is None:
         raise ValueError('Comparaison obligatoire entre montages en recherche, '
                          'fixer stop_on_witness à false ou demander witness_policy program')
 
@@ -107,11 +116,16 @@ def _compile(paths, folder):
                     configurations=selected['configurations'], links=result['links'],
                     intervals=result['intervals'], comparisons=raw['comparisons'],
                     sha256={k: _hash(v) for k, v in files.items()})
-    if guided:
-        manifest['witness_policy'] = 'program'
+    if policy:
+        manifest['witness_policy'] = policy
+    if policy == 'study':
+        manifest.update(study=study, study_source=study_source)
     files['links.json'] = _encode(manifest)
     job['metadata'] = dict(assembly_play_sha256=_hash(files['links.json']))
-    if guided:
+    if policy == 'study':
+        job['metadata']['assembly_study_stop'] = {
+            k: manifest[k] for k in ('links', 'comparisons', 'study', 'study_source')}
+    elif policy == 'program':
         job['metadata']['assembly_interval_stop'] = dict(
             links=result['links'], comparisons=raw['comparisons'])
     files['job.json'] = _encode(job)
@@ -146,6 +160,8 @@ def _pitch_ranges(plan, manifest, *, repeats=()):
     Round every derived endpoint outwards. No decision here can
     establish that a scalar is observable or a configuration is playable.
     """
+    if manifest.get('witness_policy') == 'study':
+        repeats = manifest['study']['repeats']
     ranges = {}
     relations = []
     links = {item['id']: item for item in manifest['links']}
@@ -258,7 +274,7 @@ def _unavailable(plan):
 
 
 def _describe(folder, plan, manifest, status):
-    extra = {'witness_policy': 'program'} if 'witness_policy' in manifest else {}
+    extra = {k: manifest[k] for k in ('witness_policy', 'study', 'study_source') if k in manifest}
     return dict(ok=True, status=status, mode=manifest['mode'], **extra,
                 job=None if folder is None else str(folder / 'job.json'),
                 selection=manifest['origin']['selection'], configurations=manifest['configurations'],
@@ -329,7 +345,7 @@ def execute(prepared, output_dir):
                 program_conforming=None, physical_validation=False)
 
 
-def _combine(report, manifest):
+def _combine(report, manifest, *, plan=None):
     """Keep the original verdict. A relation never borrows a different candidate's result."""
     passing = []
     for row in report['candidates']:
@@ -341,10 +357,26 @@ def _combine(report, manifest):
         if row['program_conforming']:
             passing.append(row['candidate'])
     if 'witness_policy' in manifest:
-        if ((report['termination'] == 'assembly_witness_found') != bool(passing)
-                or passing and passing != [report['candidates'][-1]['candidate']]):
+        report['witness_policy'] = manifest['witness_policy']
+        stopping = passing
+        if manifest['witness_policy'] == 'study':
+            from ..optimization.assembly_repeats import repeat_evidence
+
+            study = manifest['study']
+            evidence = repeat_evidence(study['repeats'], study['registers'], plan, manifest, report)
+            stopping = []
+            for row, item in zip(report['candidates'], evidence['candidates'], strict=True):
+                checks = [g for g in item['groups'] if g['role'] == 'hard']
+                if not checks or item['candidate'] != row['candidate']:
+                    raise ValueError('Contrôles de tenue absents ou mal attribués')
+                row['mandatory_repeats'] = {g['id']: g['status'] for g in checks}
+                if row['program_conforming'] and all(g['status'] == 'satisfied' for g in checks):
+                    stopping.append(row['candidate'])
+            report.update(study_witnesses=stopping, study_conforming=bool(stopping),
+                          study_sha256=manifest['study_source']['sha256'])
+        if ((report['termination'] == 'assembly_witness_found') != bool(stopping)
+                or stopping and stopping != [report['candidates'][-1]['candidate']]):
             raise ValueError('Arrêt sur témoin différent du programme relu')
-        report['witness_policy'] = 'program'
     report.update(program_conforming=bool(passing), program_witnesses=passing,
                   physical_validation=False, mode=manifest['mode'],
                   selection=manifest['origin']['selection'], intervals=manifest['intervals'])
@@ -362,13 +394,14 @@ def read_program(prepared, result_dir):
     fresh, current = _checked(prepared)
     if fresh['inputs'] != plan['inputs'] or _encode(current) != _encode(manifest):
         raise ValueError('Le programme a changé pendant la relecture')
-    return _combine(report, manifest)
+    return _combine(report, manifest, plan=plan)
 
 
-def render(result):
+def render(result, *, within_study=False):
     if 'native' in result:
         return (f"Calcul natif • {result['status']} • {result['native']['output']}\n"
-                "La commande report vérifie ensuite le programme complet et ses intervalles.")
+                "Le témoin de summary.txt est natif. Relire le rapport pour vérifier les intervalles "
+                "et, si elle est demandée, la tenue.")
     if 'program_witnesses' in result:
         from ..reporting.assembly_performance import render_performance
 
@@ -378,8 +411,19 @@ def render(result):
                 lines.append(f"Intervalles entre montages du candidat {row['candidate']}")
                 lines.append(render_intervals(row['comparisons']))
         witnesses = ', '.join(map(str, result['program_witnesses']))
-        lines.append('Candidats satisfaisant le programme complet — ' + witnesses if witnesses
-                     else 'Aucun candidat confirmé pour le programme complet parmi les essais lus.')
+        if within_study:
+            lines.append('Programme hors contrôle de tenue — ' + (witnesses or 'aucun témoin'))
+        elif result.get('witness_policy') == 'study':
+            lines.append('Programme avant contrôle de tenue — ' + (witnesses or 'aucun témoin'))
+            labels = {'satisfied': 'respectée', 'violated': 'en échec', 'unresolved': 'indéterminée'}
+            for row in result['candidates']:
+                for name, status in row['mandatory_repeats'].items():
+                    lines.append(f"Candidat {row['candidate']} · {name} · {labels[status]}")
+            ids = ', '.join(map(str, result['study_witnesses']))
+            lines.append('Étude complète, tenue comprise — ' + (ids or 'aucun témoin confirmé'))
+        else:
+            lines.append('Candidats satisfaisant le programme complet — ' + witnesses if witnesses
+                         else 'Aucun candidat confirmé pour le programme complet parmi les essais lus.')
         return '\n'.join(lines)
     budget = result['budget']
     mode = 'Géométrie retenue figée' if result['mode'] == 'selected' else 'Recherche conjointe'
@@ -391,6 +435,13 @@ def render(result):
         setting = f" • coulisse {lengths}" if lengths else ''
         lines.append(f"{cid} • {config['deployed_length_m']:.6g} m{setting} • "
                      + ', '.join(config['component_ids']))
+    if result.get('witness_policy') == 'study':
+        lines.append('Arrêt au premier candidat conforme, tenue et intervalles obligatoires inclus.')
+        lines.append('Étude liée — ' + result['study_source']['path'])
+        if not within_study:
+            for group in result['study']['repeats']:
+                if group['role'] == 'hard':
+                    lines.append(f"Tenue · {group['id']} · étendue maximale {group['max_spread_cents']:g} cents")
     if result.get('witness_policy') == 'program':
         lines.append('Arrêt au premier candidat conforme, intervalles obligatoires inclus.')
     if result['mode'] == 'search':

@@ -233,18 +233,35 @@ def load_inputs(job_path):
                 inputs=inputs, kind=kind, configurations=configurations, alternatives=alternatives,
                 variables=contract.variables, initial=contract.initial, native_plan=native_plan,
                 scenarios=scenarios, fit_effective=effective, max_fit_mesh_segments=mesh_bound,
-                producer=report.provenance(scalar=True) if scalar else report.provenance(), unsupported=unsupported,
+                unsupported=unsupported,
                 limits=['finite declared scenarios only; no continuous/physiological certificate',
                         'static preferences retained unsupported; feasibility only',
                         'model-dependent PHASE/state and native storage checks repeated after each fresh fit',
                         'global checkpoint is witness only; global resume unsupported',
                         'coordinate poll: declared variable/catalogue/step/direction order, no seed, no clamp',
                         'fit cache: exact generated DESIGN bytes, CONFIG/DB, entire fit recipe, producing sources within this execution'])
-    if played_witness.enabled(raw):
+    if played_witness.enabled(raw) or played_witness.study_enabled(raw):
         manifest, source = _source(base / 'links.json')
         played_witness.check_program(contract, plan, manifest, source)
         inputs['assembly_links'] = source
         plan['limits'].append('early stop requires native conformity and all mandatory assembly intervals')
+        if played_witness.study_enabled(raw):
+            declared = manifest['study_source']
+            study, actual = _source(declared['path'])
+            if actual != declared or digest(study) != digest(manifest['study']):
+                raise ValueError('Assembly study differs from prepared source')
+            inputs['assembly_study'] = actual
+            plan['limits'].append('early stop also requires all mandatory study spreads')
+    elif _assembly_play(plan):
+        # A generated JOB must not silently revert to native stopping if its
+        # policy key disappears while the linked manifest still declares it.
+        manifest, source = _source(base / 'links.json')
+        if (source['sha256'] != raw['metadata']['assembly_play_sha256']
+                or manifest.get('schema') != 'dcalc.assembly_play.links.v1'
+                or 'witness_policy' in manifest or 'study' in manifest or 'study_source' in manifest):
+            raise ValueError('Assembly stop policy missing or inconsistent with manifest')
+    # Include the exact validation modules loaded by the optional assembly policy.
+    plan['producer'] = report.provenance(scalar=True) if scalar else report.provenance()
     if 'starts' in raw['search']:
         plan['starts'] = admit_starts(raw, base, contract, inputs)
         plan['limits'][4] = 'coordinate poll: declared variable/step/direction order; no implicit starts or directions, no clamp'
@@ -292,13 +309,21 @@ def check_plan(plan, *, reconstruct=True):
     if plan['producer']['versions'] != report.versions(): raise ValueError('Versions changed')
     manifest = plan['producer']['loaded_sources_sha256']
     required = set(report.NEW_SOURCES)
-    if played_witness.enabled(plan['job']):
+    study = played_witness.study_enabled(plan['job'])
+    if played_witness.enabled(plan['job']) or study:
         required.update(('didgeridoo_optimizer/optimization/played_witness.py',
                          'didgeridoo_optimizer/optimization/played_intervals.py'))
         source = plan['inputs'].get('assembly_links')
         if source != dict(path=str(Path(plan['job_source']['path']).parent / 'links.json'),
                           sha256=plan['job']['metadata']['assembly_play_sha256']):
             raise ValueError('Missing assembly interval source')
+    if study:
+        required.update(('didgeridoo_optimizer/optimization/assembly_repeats.py',
+                         'didgeridoo_optimizer/optimization/played_bindings.py',
+                         'didgeridoo_optimizer/pipeline/assembly_play.py'))
+        policy = plan['job']['metadata'][played_witness.STUDY_KEY]
+        if plan['inputs'].get('assembly_study') != policy['study_source']:
+            raise ValueError('Missing assembly study source')
     if not required <= manifest.keys(): raise ValueError('Incomplete producer sources')
     report.verify_sources(manifest)
     for source in plan['inputs'].values():
@@ -1262,7 +1287,8 @@ def execute(plan, out, budget, children, *, session=None):
         c['role']=='hard' for s in plan['scenarios'] for c in s['template']['criteria'])
     search=core.poll(plan['variables'],plan['initial'],plan['alternatives'],plan['job']['search'],
                      plan['job']['budgets']['candidates'],evaluate,descriptive=no_hard,checkpoint=save,
-                     starts=plan.get('starts'), interval_check=played_witness.interval_check(plan))
+                     starts=plan.get('starts'), interval_check=played_witness.interval_check(plan),
+                     study_check=played_witness.study_check(plan))
     if 'starts' in plan or batched(plan):
         verify_search(plan, search, session=session is not None)
         save(search['history'], search['best'], search['witness'], search['decisions'])

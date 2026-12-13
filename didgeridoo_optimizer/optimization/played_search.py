@@ -298,10 +298,13 @@ def build_coupled_directions(variables, starts):
 
 
 def poll(variables, initial, alternatives, search, maximum, evaluate, *, descriptive=False, checkpoint=None,
-         starts=None, interval_check=None):
+         starts=None, interval_check=None, study_check=None):
     """Native poll with optional start secants; unknown evidence has no invented penalty."""
     if interval_check is not None and (not search['stop_on_witness'] or descriptive or starts is not None):
         raise ValueError('Interval stop requires a non-descriptive assembly witness search')
+    if study_check is not None and (interval_check is not None or not search['stop_on_witness']
+                                    or descriptive or starts is not None or 'starts' in search):
+        raise ValueError('Study stop requires an exclusive non-descriptive assembly witness search')
     coupled = []
     if 'coupled_directions' in search:
         if (search['coupled_directions'] != 'start_secants_v1' or starts is None or
@@ -344,8 +347,15 @@ def poll(variables, initial, alternatives, search, maximum, evaluate, *, descrip
         if selected: best = row
         if row['conforming'] and witness is None: witness = row
         # Keep the first native witness even when it cannot stop this programme.
-        if interval_check is not None and row['conforming'] and not row.get('stop_reason'):
-            extra['mandatory_intervals'] = interval_check(row)
+        if row['conforming'] and not row.get('stop_reason'):
+            if study_check is not None:
+                decision = study_check(row)
+                if (type(decision) is not dict or set(decision) != {'mandatory_intervals', 'mandatory_repeats'}
+                        or any(v not in ('satisfied', 'violated', 'unresolved') for v in decision.values())):
+                    raise ValueError('Invalid study decision')
+                extra.update(decision)
+            elif interval_check is not None:
+                extra['mandatory_intervals'] = interval_check(row)
         trace(candidate=row['candidate'], action='select' if selected else 'retain_incumbent',
               score=row['max_violation_normalized'], status=row['status'],
               **extra,
@@ -353,9 +363,10 @@ def poll(variables, initial, alternatives, search, maximum, evaluate, *, descrip
         if checkpoint: checkpoint(history, best, witness, decisions)
         if row.get('stop_reason'): raise StopIteration(row['stop_reason'])
         if row['conforming'] and search['stop_on_witness']:
-            if interval_check is None:
+            if interval_check is None and study_check is None:
                 raise StopIteration('feasible_witness_found')
-            if extra['mandatory_intervals'] == 'satisfied':
+            if (extra['mandatory_intervals'] == 'satisfied'
+                    and (study_check is None or extra['mandatory_repeats'] == 'satisfied')):
                 raise StopIteration('assembly_witness_found')
         return row
 
