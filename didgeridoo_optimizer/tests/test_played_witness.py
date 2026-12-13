@@ -60,6 +60,56 @@ def synthetic(plan, pitches=PITCHES):
                      plan['job']['budgets']['candidates'], evaluate, interval_check=gate.interval_check(plan))
 
 
+def test_discrete_oracle_for_interval_stops(prepared):
+    """Eight candidates at a time. No sampler, acoustic model or player trajectories."""
+    from collections import Counter
+    from itertools import product
+    import math
+    import random
+
+    plan = flow.preflight(prepared)
+    pitches = list(product((None, 145.5, 145.9, 146.5, 147., 147.55, 147.8, 148.),
+                           (None, 123.9, 124., 124.4, 125., 125.6, 126., 126.1),
+                           (None, 195., 202.5, 204., 205.8, 206.5, 208., 210.)))
+
+    def expected(values):
+        high, low, top = values
+        # Absolute D3 and 125 Hz obligations, then directed intervals. A
+        # missing upper note cannot conceal a demonstrated 5/6 violation.
+        if (high is None or low is None or abs(low - 125.) > 1
+                or abs(1200 * math.log2(high / 440.) + 1900) > 12):
+            return None
+        if abs(1200 * math.log2(6 * low / (5 * high))) > 40:
+            return 'violated'
+        if top is None:
+            return 'unresolved'
+        return 'violated' if abs(1200 * math.log2(5 * top / (7 * high))) > 20 else 'satisfied'
+
+    assert len(set(pitches)) == 512
+    assert plan['job']['budgets']['candidates'] == 8
+    single = deepcopy(plan)
+    single['job']['budgets']['candidates'] = 1
+    for point in pitches:
+        trial = synthetic(single, [point])
+        assert trial['decisions'][0].get('mandatory_intervals') == expected(point)
+        assert (trial['termination'] == 'assembly_witness_found') == (expected(point) == 'satisfied')
+    random.Random(3501).shuffle(pitches)
+    counts = Counter()
+    for i in range(0, len(pitches), 8):
+        batch = pitches[i:i + 8]
+        outcomes = list(map(expected, batch))
+        native = next((k for k, item in enumerate(outcomes, 1) if item is not None), None)
+        first = next((k for k, item in enumerate(outcomes, 1) if item == 'satisfied'), None)
+        trial = synthetic(plan, batch)
+        assert len(trial['history']) == (first or len(batch))
+        assert (trial['witness'] and trial['witness']['candidate']) == native
+        assert trial['termination'] == ('assembly_witness_found' if first else 'candidate_budget')
+        decisions = [d.get('mandatory_intervals') for d in trial['decisions'] if 'candidate' in d]
+        assert decisions == outcomes[:first]
+        counts['none' if first is None else 'first' if first == native else 'later'] += 1
+    assert counts == {'none': 25, 'first': 15, 'later': 24}
+
+
 def test_first_complete_joint_witness_without_rescoring(prepared):
     contract, plan = flow.load_inputs(prepared)
     search = synthetic(plan)
@@ -74,7 +124,8 @@ def test_first_complete_joint_witness_without_rescoring(prepared):
     # Independent use of the public programme combination logic, on synthetic rows only.
     candidates = [dict(row, verified_scenarios=[u['scenario'] for u in row['units']])
                   for row in search['history']]
-    combined = assembly_play._combine(dict(candidates=candidates), read(prepared.parent / 'links.json'))
+    combined = assembly_play._combine(dict(candidates=candidates, termination=search['termination']),
+                                      read(prepared.parent / 'links.json'))
     assert combined['program_witnesses'] == [3]
     assert combined['program_conforming']
 

@@ -54,6 +54,8 @@ def test_same_selected_stock_two_independent_readers(tmp_path):
     report = cli('report', *common)
     assert report['study_sha256'] == check['study_sha256']
     assert report['manufacturing'] == own
+    from didgeridoo_optimizer.reporting.tolerance_audit import fingerprint, identity_plan
+    assert own['plan_sha256'] == fingerprint(identity_plan(read(audit / 'plan.json')))
     assert report['study_witnesses'] == [] and report['study_conforming'] is False
     assert report['decisions'][0]['status'] == 'violated'
     assert report['decisions'][0]['unresolved']

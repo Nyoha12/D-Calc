@@ -261,8 +261,7 @@ def _partial(out, contract, plan, links):
     ledger._same(read('plan.json'), plan, 'Plan différent de la clôture')
     ledger._same(read('result.json'), result, 'Résultat différent de la clôture')
     ledger._same(result['plan'], plan, 'Plan du résultat différent')
-    options = dict(read=read) if 'assembly_interval_stop' in (plan['job'].get('metadata') or {}) else {}
-    ledger._check_search(contract, plan, result, **options)
+    ledger._check_search(contract, plan, result, read=read)
     children = _receipts(plan, result, execution['children'], manifest)
     pairs = [_candidate(contract, plan, links, summary, read, manifest, out, children)
              for summary in result['search']['history']]

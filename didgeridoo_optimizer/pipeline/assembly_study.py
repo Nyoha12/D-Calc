@@ -119,8 +119,7 @@ def read_audit(prepared, result_dir, *, selected=None):
     if (played_search.digest(identity_plan(fresh)) != played_search.digest(identity_plan(plan))
             or played_search.digest(current) != played_search.digest(manifest)):
         raise ValueError('Préparation des tolérances modifiée pendant la relecture')
-    result.update(selection=manifest['origin']['selection'], sampling=manifest['sampling'],
-                  plan_sha256=played_search.digest(identity_plan(plan)))
+    result.update(selection=manifest['origin']['selection'], sampling=manifest['sampling'])
     return result
 
 

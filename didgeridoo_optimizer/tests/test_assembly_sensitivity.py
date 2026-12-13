@@ -92,6 +92,7 @@ def test_read_native_grid_without_acoustics_or_writes(bundle, monkeypatch):
     assert result['scenarios'][0]['changes'] == [dict(uncertainty='cut', coefficient=.25, shift_m=.00025)]
     text = reader.render_sensitivity(result)
     assert 'Montage short · projection observe' in text
+    assert 'cut seul' in text and 'sur cutM' in text
     assert 'both · conjoint' in text and 'cutM · isolé' in text
     assert 'minimum_overlap' in text and 'non pris en charge' in text
     assert 'Hypothèse commune\\nà calibrer' in text

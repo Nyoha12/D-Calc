@@ -328,5 +328,11 @@ def render_sensitivity(result):
             if c['worst_margin']:
                 lines.append(f"  Marge minimale déterminée · {c['worst_margin']['scenario']}")
             peak = c['largest_change']
-            lines.append('  Plus grand écart absolu · ' + (peak['scenario'] if peak else 'indéterminé'))
+            maximum = (f"{peak['scenario']} · {abs(peak['delta_si']):.9g} {peak['unit_si']}"
+                       if peak else 'indéterminé')
+            lines.append('  Plus grand écart absolu · ' + maximum)
+            for name, effect in c['largest_isolated_changes'].items():
+                if effect is not None:
+                    lines.append(f"  {name} seul · plus forte variation en valeur absolue "
+                                 f"sur {effect['scenario']} · {effect['delta_si']:+.9g} {effect['unit_si']}")
     return '\n'.join(lines) + '\n'
