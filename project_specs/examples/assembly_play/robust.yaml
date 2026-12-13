@@ -1,0 +1,10 @@
+schema: dcalc.assembly_robust.v1
+search:
+  sampling: axes
+  directions:
+    - id: recentrage
+      offsets:
+        position_courte: {value: -1.7, unit: mm}
+        position_longue: {value: 1.25, unit: mm}
+  levels: [1, -1]
+  max_candidates: 3

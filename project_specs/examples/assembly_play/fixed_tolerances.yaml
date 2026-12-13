@@ -1,0 +1,22 @@
+schema: dcalc.assembly_tolerances.v1
+mode: nominal
+sampling: axes
+coverage: {kind: finite}
+uncertainties:
+  - id: coupe
+    fields: [pieces.body.segments.bore.length]
+    delta: {value: 1, unit: mm}
+    origin: Hypothèse illustrative de découpe.
+budgets:
+  uncertainties: 2
+  scenarios: 9
+  fields: 2
+  scenario_fields: 18
+  projections: 36
+  spectral_calls: 10000
+  frequencies: 2000000
+  frequency_segment_product: 200000000
+  segments: 200000
+  seconds: 120
+  memory_mib: 700
+  output_mib: 80

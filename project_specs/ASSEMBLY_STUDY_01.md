@@ -130,6 +130,10 @@ python -B -m tools.assembly_study check --prepared "$ROOT/guided" \
   --study "$AP/study.yaml" --text
 ```
 
+Pour comparer plusieurs réglages sous les mêmes écarts de fabrication, suivre
+[la recherche robuste sur le kit](ASSEMBLY_ROBUST_01.md#comparer-les-réglages-du-kit).
+Elle conserve les exigences de jeu et permet un contrôle supplémentaire après sélection.
+
 ### Vérifier la sensibilité de la sélection passive
 
 La préparation suivante conserve les commandes de coulisse et la géométrie

@@ -1,0 +1,27 @@
+# Essai synthétique amplifié, aucune tolérance atelier calibrée.
+schema: dcalc.assembly_tolerances.v1
+mode: selected
+sampling: axes_and_corners
+coverage: {kind: finite}
+uncertainties:
+  - id: coulisse
+    fields: [pieces.inner.length]
+    delta: {value: 3, unit: mm}
+    origin: Hypothèse de découpe du tube commun aux quatre montages.
+  - id: pavillon
+    fields: [pieces.large.segments.horn.length]
+    delta: {value: 3, unit: mm}
+    origin: Hypothèse de découpe du pavillon large uniquement.
+budgets:
+  uncertainties: 2
+  scenarios: 9
+  fields: 2
+  scenario_fields: 18
+  projections: 36
+  spectral_calls: 10000
+  frequencies: 2000000
+  frequency_segment_product: 200000000
+  segments: 200000
+  seconds: 120
+  memory_mib: 700
+  output_mib: 80

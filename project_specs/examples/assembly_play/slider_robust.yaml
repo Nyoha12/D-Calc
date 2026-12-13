@@ -1,0 +1,12 @@
+schema: dcalc.assembly_robust.v1
+search:
+  sampling: grid
+  directions:
+    - id: tube
+      offsets:
+        inner_length: {value: 1, unit: mm}
+    - id: course
+      offsets:
+        long_position: {value: -1, unit: mm}
+  levels: [1]
+  max_candidates: 4
