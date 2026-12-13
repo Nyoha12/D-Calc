@@ -298,15 +298,19 @@ def report(prepared, result_dir):
         return _report(folder, root)[0]
 
 
-def _selection(folder, root, candidate):
-    answer, manifest, plans, identity = _report(folder, root)
-    if not answer['ok']:
-        raise ValueError('Recherche incomplète')
-    choice = next((row for row in answer['decision']['candidates'] if row['id'] == candidate), None)
-    if not choice or choice['passive_status'] != 'satisfied':
+def _frozen_files(root, row, plan, choice, plan_id, search_sha256):
+    """Serialize a single admitted stock exactly as for export and verification."""
+    if choice['passive_status'] != 'satisfied':
         raise ValueError('Candidat absent ou non admissible sur la grille passive')
-    i = next(i for i, c in enumerate(manifest['candidates']) if c['id'] == candidate)
-    row, plan = manifest['candidates'][i], plans[i]
+    if row['id'] != choice['id'] or plan_id != dict(id=row['id'], sha256=choice['plan_sha256']):
+        raise ValueError('Attribution du candidat incohérente')
+    trial = _source(_slot(root, row))
+    marker = trial / 'execution.completed.json'
+    execution_sha256 = native.file_sha256(marker)
+    receipt = native.read_execution(trial)
+    if (receipt.get('ok') is not True or receipt.get('manifest_sha256') != choice['manifest_sha256']
+            or native.file_sha256(marker) != execution_sha256):
+        raise ValueError('Clôture différente du candidat relu')
     frozen = deepcopy(plan['native_request'])
     frozen['variables'] = []
     frozen.pop('catalogue', None)
@@ -314,12 +318,47 @@ def _selection(folder, root, candidate):
     files = {'assembly.json': _encode(plan['nominal']), 'request.json': _encode(frozen),
              'original_request.json': _encode(plan['native_request'])}
     provenance = dict(schema='dcalc.assembly_robust.selection.v1', candidate=row, decision=choice,
-                      search_sha256=_hash(_encode(identity)), plan=identity['plans'][i],
-                      execution_sha256=native.file_sha256(_source(_slot(root, row)/'execution.completed.json')),
+                      search_sha256=search_sha256, plan=plan_id, execution_sha256=execution_sha256,
                       files={k: _hash(v) for k, v in files.items()}, uncovered=plan['uncovered'],
                       physical_validation=False, continuous_robustness_certified=False)
     files['selection.json'] = _encode(provenance)
-    return answer, manifest, plan, identity, files
+    return files
+
+
+def _selection(folder, root, candidate):
+    answer, manifest, plans, identity = _report(folder, root)
+    if not answer['ok']:
+        raise ValueError('Recherche incomplète')
+    for i, row in enumerate(manifest['candidates']):
+        if row['id'] == candidate:
+            files = _frozen_files(root, row, plans[i], answer['decision']['candidates'][i],
+                                  identity['plans'][i], _hash(_encode(identity)))
+            return answer, manifest, plans[i], identity, files
+    raise ValueError('Candidat absent ou non admissible sur la grille passive')
+
+
+def shortlist(prepared, result_dir):
+    """Read the entire passive grid once and return the eligible exports in memory.
+
+    Keep declaration order, including candidates behind the passive optimum.
+    All candidates remain in the decision, even if none can advance to play.
+    """
+    folder, root = _source(prepared), _source(result_dir)
+    with _locked(root):
+        answer, manifest, plans, identity = _report(folder, root)
+        if not answer['ok']:
+            raise ValueError('Recherche incomplète')
+        decision, rows = answer['decision'], manifest['candidates']
+        search_sha256 = _hash(_encode(identity))
+        exports = {}
+        for row, plan, choice, plan_id in zip(rows, plans, decision['candidates'], identity['plans'], strict=True):
+            if choice['passive_status'] == 'satisfied':
+                exports[row['id']] = _frozen_files(root, row, plan, choice, plan_id, search_sha256)
+        if _identity(*_checked(folder)) != identity or _prefix(root, manifest, identity) != len(rows):
+            raise ValueError('Campagne modifiée pendant la sélection')
+        return dict(config=manifest['paths']['config'], search_sha256=search_sha256, paths=manifest['paths'],
+                    decision=decision, candidates=rows, exports=exports,
+                    variables=answer['variables'], skipped=answer['skipped'])
 
 
 def export(prepared, result_dir, candidate, output_dir):
