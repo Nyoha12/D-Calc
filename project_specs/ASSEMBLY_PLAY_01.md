@@ -113,16 +113,30 @@ Le code de sortie 0 indique que l’opération a abouti, 1 un calcul natif incom
 | `candidates[].comparisons` | Sens du rapport, fréquences effectivement lues, écart signé et marge en cents. |
 | `program_conforming`, `program_witnesses` | Au moins un candidat complet satisfait toutes les obligations, y compris les comparaisons entre montages. Une observation ne bloque pas. |
 
-Une comparaison entre montages est vérifiée **après** la recherche.
-Elle ne guide ni les déplacements ni le classement. Quand une telle comparaison
-est obligatoire en mode `search`, choisir `stop_on_witness: false` et au moins
-une obligation native. Le premier témoin natif pourrait échouer à la comparaison.
+Une comparaison obligatoire entre montages exige au moins une obligation
+native. En mode `search`, deux choix sont possibles.
+
+- Avec `stop_on_witness: false`, la recherche poursuit ses essais dans le budget disponible. Les intervalles sont vérifiés à la relecture.
+- Avec `stop_on_witness: true`, ajouter explicitement `witness_policy: program` à la racine du programme. La recherche attend qu’un même candidat satisfasse les obligations natives **et** tous les intervalles inter-montages obligatoires. Cette option exige au moins une telle comparaison.
+
+Le [programme guidé](examples/assembly_play/guided.yaml) illustre le second
+choix. La cause d’arrêt devient `assembly_witness_found` si un témoin conjoint
+est trouvé. Les décisions portent alors une indication `mandatory_intervals`
+pour chaque candidat conforme au sens natif. Le premier témoin natif, les
+scores et la règle de déplacement restent inchangés. Le témoin du programme
+peut donc être un candidat ultérieur. La relecture contrôle à nouveau les
+décisions à partir des acquisitions du candidat.
+
+Pour comparer les registres, vérifier une dispersion, comprendre une tentative
+interrompue et évaluer les tolérances de fabrication, consulter le
+[guide d’étude](ASSEMBLY_STUDY_01.md).
+
 Une recherche purement descriptive sans obligation ne délivre pas de témoin conforme.
 L’absence de témoin ne prouve aucune impossibilité physique.
 
 ## Écrire un programme
 
-Le schéma `dcalc.assembly_play.v1` est strict. Tous les champs sont explicites,
+Le schéma `dcalc.assembly_play.v1` est strict. Hormis l’option d’arrêt ci-dessus, les champs sont explicites,
 avec une liste vide pour chaque relation inutilisée.
 
 - `mode` vaut `selected` (avec `--selected-dir`) ou `search` (sans sélection).
