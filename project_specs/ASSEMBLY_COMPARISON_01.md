@@ -11,7 +11,7 @@ Trois questions se lisent séparément.
 |---|---|
 | Les cotes et les résonances passives passent-elles les contrôles de fabrication ? | Le rapport reprend les obligations calculées sur les écarts effectivement testés, avec les échecs et les limites de couverture. |
 | Le même instrument tient-il les notes et les intervalles demandés ? | Il faut relire un calcul de jeu complet, aux dimensions nominales de cette variante, avec les commandes prescrites. |
-| Le jeu reste-t-il conforme si une cote change ? | La grille passive ne répond pas à cette question. Elle ne contient pas les trajectoires de jeu sous chaque écart. |
+| Le jeu reste-t-il conforme si une cote change ? | La grille passive ne répond pas à cette question. Pour aller plus loin, [vérifier le jeu sous chaque écart](ASSEMBLY_PLAY_GRID_01.md). |
 
 Un échec de tenue suffit pour écarter un candidat du bilan combiné, même si
 sa marge passive est la meilleure. Une variante jamais essayée reste visible.
