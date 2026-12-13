@@ -88,7 +88,7 @@ Une étude appliquée après calcul ne constitue pas un protocole préenregistr�
 - `repeats` contient de zéro à 64 groupes. Chaque groupe indique `id`, `role` (`hard` ou `observe`), `max_spread_cents` positif ou nul et au moins deux points `{binding, window}`. L’ensemble de l’étude accepte 512 références aux fenêtres.
 - Un groupe concerne la même configuration, le même registre, la même cible en Hz et le même protocole d’observation. Les fenêtres d’une même histoire de contrôle ne peuvent se recouvrir. Renommer ou dédoubler un palier constant ne crée aucun échantillon supplémentaire.
 - L’étendue vaut `1200 × log2(f_max / f_min)`, sans repli à l’octave. La borne est incluse. Si une fréquence manque, deux valeurs déjà trop éloignées suffisent à établir un échec. Sinon, le groupe reste indéterminé. La marge complète reste inconnue.
-- En recherche, toute dispersion obligatoire exige `stop_on_witness: false`. La dispersion intervient à la relecture. Le mode [d’arrêt sur intervalles](ASSEMBLY_PLAY_01.md) traite les rapports inter-montages du programme.
+- En recherche, choisir `stop_on_witness: false` pour examiner la dispersion après les essais, ou [lier l’étude au programme](ASSEMBLY_STABILITY_01.md) pour exiger la tenue avant l’arrêt. Le mode [d’arrêt sur intervalles](ASSEMBLY_PLAY_01.md) seul reste incompatible avec une dispersion obligatoire.
 
 La lecture JSON conserve le bilan natif dans `program`. La rubrique
 `registers` distingue les fréquences par fenêtre et la décision sur la liaison
@@ -101,6 +101,8 @@ facultative ne peut jamais racheter cette erreur.
 `study_witnesses` ne réunit que les candidats complets qui satisfont le programme
 et les dispersions obligatoires. Sa portée est le jeu prescrit au nominal.
 Le calcul peut être correctement exécuté tout en ne trouvant aucun témoin.
+Le [bilan de progression](ASSEMBLY_STABILITY_01.md) indique les premiers témoins,
+les motifs d’échec et d’incertitude ainsi que les coûts observés et théoriques.
 
 ### Si le calcul s’est interrompu
 

@@ -5,6 +5,8 @@ from . import assembly_play as play
 from . import played_search
 from ..optimization.assembly_repeats import repeat_evidence, render_repeats, validate_repeats
 from ..optimization.design_contract import obj
+from ..optimization.played_budget import estimate_played_budget
+from ..reporting.study_progress import progress, render_progress
 from ..reporting.assembly_registers import register_evidence, render_registers, validate_registers
 
 
@@ -17,12 +19,15 @@ def _study(study, plan, manifest):
     obj(raw, FIELDS, 'étude', FIELDS)
     if raw['schema'] != SCHEMA:
         raise ValueError('Version de l’étude inconnue')
+    guided = manifest.get('witness_policy') == 'study'
+    if guided and (source != manifest['study_source'] or play._encode(raw) != play._encode(manifest['study'])):
+        raise ValueError('Étude différente de celle qui pilote l’arrêt de la recherche')
     validate_registers(raw['registers'], manifest['links'])
     validate_repeats(raw['repeats'], raw['registers'], plan, manifest)
-    if (any(g['role'] == 'hard' for g in raw['repeats']) and
+    if (not guided and any(g['role'] == 'hard' for g in raw['repeats']) and
             manifest['mode'] == 'search' and plan['job']['search']['stop_on_witness']):
-        raise ValueError('Dispersion obligatoire en recherche, fixer stop_on_witness à false. '
-                         'Les répétitions sont comparées après la recherche.')
+        raise ValueError('Dispersion obligatoire en recherche, fixer stop_on_witness à false '
+                         'ou préparer le programme avec witness_policy study et le fichier study.')
     ranges = play._pitch_ranges(plan, manifest, repeats=raw['repeats'])
     return raw, source, ranges
 
@@ -74,6 +79,9 @@ def _evaluate(plan, manifest, report, raw, source):
             raise ValueError('Inventaire des répétitions incohérent')
         decisions.append(_verdict(row, rep['groups']))
     witnesses = [c['candidate'] for c in decisions if c['status'] == 'satisfied']
+    if manifest.get('witness_policy') == 'study' and (
+            report['study_witnesses'] != witnesses or report['study_sha256'] != source['sha256']):
+        raise ValueError('Témoin ou étude différents de la condition d’arrêt relue')
     return dict(ok=True, status='complete', schema='dcalc.assembly_study.report.v1',
                 study=raw, study_sha256=source['sha256'], context_sha256=report['context_sha256'],
                 program=report, registers=evidence, repeats=dispersion, decisions=decisions,
@@ -132,7 +140,8 @@ def read_study(prepared, study, result_dir, *, tolerance_prepared=None, toleranc
     plan, manifest = play._checked(prepared)
     raw, source, _ = _study(study, plan, manifest)
     native = read_performance(play._source(result_dir), plan, manifest['links'])
-    result = _evaluate(plan, manifest, play._combine(native, manifest), raw, source)
+    result = _evaluate(plan, manifest, play._combine(native, manifest, plan=plan), raw, source)
+    result['progress'] = progress(result, estimate_played_budget(plan))
     if tolerance_prepared is not None:
         # Evidence on the same stock, with separate scopes. The tolerance
         # solver cannot establish played pitches on the perturbed assemblies.
@@ -164,6 +173,8 @@ def render_study(result):
         lines.append(f"Candidat {row['candidate']} · demande de jeu {labels[row['status']]} · "
                      f"{len(row['violations'])} ligne(s) en échec · "
                      f"{len(row['unresolved'])} ligne(s) indéterminée(s)")
+    if 'progress' in result:
+        lines.append(render_progress(result['progress']))
     lines += [render_registers(result['registers']), render_repeats(result['repeats']),
               play.render(result['program'])]
     if 'manufacturing' in result:

@@ -111,13 +111,15 @@ Le code de sortie 0 indique que l’opération a abouti, 1 un calcul natif incom
 | `candidates[].criteria` | Valeurs, motifs et marges dans l’ordre natif. Un statut joué peut porter sur plusieurs fenêtres. |
 | `candidates[].bindings` | Source, scénario, indices à partir de zéro, vérification et rôle bloquant. |
 | `candidates[].comparisons` | Sens du rapport, fréquences effectivement lues, écart signé et marge en cents. |
-| `program_conforming`, `program_witnesses` | Au moins un candidat complet satisfait toutes les obligations, y compris les comparaisons entre montages. Une observation ne bloque pas. |
+| `program_conforming`, `program_witnesses` | Au moins un candidat complet satisfait les obligations natives et les comparaisons entre montages. Une observation ne bloque pas. |
+| `study_conforming`, `study_witnesses` | En mode `study`, le verdict et les candidats qui respectent aussi les tenues obligatoires. |
 
 Une comparaison obligatoire entre montages exige au moins une obligation
-native. En mode `search`, deux choix sont possibles.
+native. En mode `search`, trois choix sont possibles.
 
 - Avec `stop_on_witness: false`, la recherche poursuit ses essais dans le budget disponible. Les intervalles sont vérifiés à la relecture.
 - Avec `stop_on_witness: true`, ajouter explicitement `witness_policy: program` à la racine du programme. La recherche attend qu’un même candidat satisfasse les obligations natives **et** tous les intervalles inter-montages obligatoires. Cette option exige au moins une telle comparaison.
+- Avec `stop_on_witness: true`, `witness_policy: study` et `study` à la racine, le même candidat doit aussi respecter toutes les dispersions obligatoires. Voir [Arrêter la recherche quand la note tient](ASSEMBLY_STABILITY_01.md).
 
 Le [programme guidé](examples/assembly_play/guided.yaml) illustre le second
 choix. La cause d’arrêt devient `assembly_witness_found` si un témoin conjoint

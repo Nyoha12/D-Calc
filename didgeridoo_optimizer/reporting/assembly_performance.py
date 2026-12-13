@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from ..nonlinear.passive_resonator import digest
 from ..optimization import played_search as core
-from ..optimization.played_witness import check_links as _check_links, interval_check
+from ..optimization.played_witness import check_links as _check_links, interval_check, study_check
 from ..pipeline import played_search as workflow
 from . import played_search as native
 from .regime_reference import read_json_source
@@ -38,7 +38,7 @@ def _calculation(plan):
 
 
 def _check_search(contract, plan, result, *, read=None):
-    """Replay the declared order, selection and optional interval stop without simulation."""
+    """Replay the declared order, selection and optional programme or study stop without simulation."""
     search = result['search']
     history = search['history']
     limit = plan['job']['budgets']['candidates']
@@ -65,7 +65,8 @@ def _check_search(contract, plan, result, *, read=None):
         c['role'] == 'hard' for s in plan['scenarios'] for c in s['template']['criteria'])
     replay = core.poll(plan['variables'], plan['initial'], plan['alternatives'],
                        plan['job']['search'], limit, recorded, descriptive=descriptive,
-                       interval_check=interval_check(plan, acquire=acquire))
+                       interval_check=interval_check(plan, acquire=acquire),
+                       study_check=study_check(plan, acquire=acquire))
     _same(replay, search, 'Historique, alternatives ou témoin incohérents')
     if result['conforming'] is not (replay['witness'] is not None):
         raise ValueError('Le verdict global diffère du témoin')
