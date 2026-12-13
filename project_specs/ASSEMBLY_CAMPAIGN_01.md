@@ -74,14 +74,72 @@ python -B -m tools.assembly_campaign --inventory "$ROOT/campagne.yaml" --text
 ```
 
 Dans ce fichier, les chemins relatifs partent de son dossier. Les listes
-`grids` et `results` sont facultatives. L’inventaire remplace les options
+`grids`, `results` et `attempts` sont facultatives. L’inventaire remplace les options
 de dossiers de la ligne de commande. Il peut être enrichi au fil du travail.
 Chaque appel vérifie exactement ses entrées. Un résultat omis redevient
-inconnu. Deux dossiers à la même adresse, un résultat incomplet, une
-grille d’une autre comparaison ou une simple copie du rapport sont refusés.
+inconnu. Deux dossiers à la même adresse, un résultat incomplet fourni via
+`--result`, une grille d’une autre comparaison ou une simple copie du rapport sont refusés.
 Conserver les sources, les programmes et leurs résultats aux emplacements
 d’origine. Le code de retour 0 indique un bilan lisible, y compris si aucun
 instrument ne satisfait la demande. Le code 2 signale un refus.
+
+## Conserver une tentative interrompue
+
+Une position de coulisse peut échouer au contrôle de fidélité avant la
+première simulation de jeu. Déclarer ce dossier avec `--attempt` quand
+l’exécution native a publié une clôture **partielle**. Le lecteur vérifie
+le programme de cette variante à ce point, la clôture et les compteurs.
+Une tentative n’apporte ni note jouée, ni échec musical, ni preuve de toot.
+
+```sh
+python -B -m tools.assembly_campaign --comparison "$P" \
+  --attempt candidate_001 nominal "$ROOT/partiel" --text
+```
+
+Le même inventaire peut conserver plusieurs tentatives distinctes puis
+un résultat complet pour le même point. Par exemple, après un nouvel essai
+ayant abouti dans le dossier `termine`, conserver les deux références.
+
+```yaml
+schema: dcalc.assembly_campaign.v1
+comparison: comparaison
+attempts:
+  - candidate: candidate_001
+    point: nominal
+    directory: partiel
+results:
+  - candidate: candidate_001
+    point: nominal
+    directory: termine
+```
+
+Chaque tentative nécessite un dossier distinct. Le bilan refuse une copie de
+la même clôture, un dossier complet présenté comme tentative, une tentative
+présentée comme résultat ou une affectation à un autre programme. Pour un
+écart de fabrication, joindre aussi sa grille. Une exécution en cours, annulée
+ou sans clôture confirmée reste hors bilan. Pour le diagnostic seul, utiliser
+`tools.assembly_study attempts` avec le programme préparé et son dossier de jeu.
+
+Le point tenté reste sans verdict tant qu’il manque une étude complète.
+Par défaut, le bilan suspend ce point et poursuit les autres. Une violation
+obligatoire déjà prouvée ailleurs sur la variante peut d’abord le différer
+avec `stop_on_violation`. Pour demander à nouveau des propositions pour
+les points suspendus, ajouter `--retry-attempts` après examen des causes.
+Cette option agit sur l’ensemble de la file, conserve les débits et ne lance
+rien. Les plafonds et la politique continuent de s’appliquer.
+
+| Champ JSON | Lecture |
+|---|---|
+| `attempts` | Dossiers partiels, empreintes, consommation, motifs par scénario et montage. |
+| `evidence` | Études complètes uniquement, avec la consommation de chacune. |
+| `usage.complete`, `usage.partial`, `usage.total` | Dossiers, ajustements et trajectoires lancés, pas débités et pas acceptés. |
+| `budget.held` et `per_candidate[…].held_points` | Coût prescrit et liste des points suspendus après tentative. |
+| `budget.window.attempted` | Débits des tentatives dans une fenêtre de budget explicite. |
+
+Le coût restant inclut les points planifiés, différés et suspendus.
+Une tentative de deux ajustements refusés débite deux ajustements,
+aucune trajectoire et aucun pas. Une trajectoire lancée peut débiter son
+quota sans avoir de pas acceptés. Ne pas additionner pas acceptés et débités.
 
 ## Décider du prochain calcul
 
@@ -149,7 +207,13 @@ de résultat fourni compte pour un point au coût prescrit, même si le calcul
 a été interrompu par un contrôle préalable. Une préparation seule ne compte
 pas. Reprendre le même inventaire enrichi et les mêmes plafonds après chaque
 résultat. Omettre un dossier ferait disparaître à la fois son coût et son
-verdict. Les plafonds ne réservent aucune ressource et ne modifient pas les
+verdict. Chaque dossier partiel déclaré consomme en plus une unité de
+`--max-points` et les ajustements, trajectoires et pas effectivement
+débités pour les trois plafonds correspondants. Même après un succès,
+ces débits sont conservés si les tentatives figurent dans l’inventaire.
+Par exemple, deux tentatives et une étude complète sur le même point
+occupent trois unités du plafond mais un seul point examiné.
+Les plafonds ne réservent aucune ressource et ne modifient pas les
 quotas propres à chaque programme.
 
 Pour l’exemple avec deux résultats déjà fournis, trois nouveaux points

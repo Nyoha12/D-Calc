@@ -17,7 +17,6 @@ from .played_search import LIMITS
 
 
 _QUOTAS = {'fits': 'fits_no_cache', 'trajectories': 'trajectories', 'steps': 'steps'}
-_TOTALS = ('at_maximum', 'remaining', 'planned', 'deferred')
 
 
 def _require(ok, reason):
@@ -111,7 +110,33 @@ def _inventory(key, grid, prepared):
     return [nominal] + [sid for sid in ids if sid != nominal]
 
 
-def _estimate(budget, grids, prepared, policy, strategy, caps):
+def _attempts(attempts, variants, points, limits, one):
+    """Count each checked folder once, but hold a pending pair at most once."""
+    _require(type(attempts) in (list, tuple) and len(attempts) <= 16 * MAX_SCENARIOS,
+             'liste de tentatives ou nombre de dossiers')
+    pairs = set()
+    charged = dict(points=len(attempts), fits=0, trajectories=0, steps=0)
+    for row in attempts:
+        _require(type(row) is dict and row.keys() == {'candidate', 'point', 'usage'}, 'tentative')
+        key, point, usage = row['candidate'], row['point'], row['usage']
+        _require(type(key) is str and key in variants and type(point) is str and point in points,
+                 'variante ou point de tentative inconnu')
+        _require(variants[key]['prepared'] or variants[key]['nominal'] == point,
+                 'tentative hors nominal sans grille vérifiée')
+        _require(type(usage) is dict and usage.keys() == {'fits', 'trajectories', 'steps_charged', 'accepted_steps'},
+                 'compteurs de tentative')
+        for field, prescribed in _QUOTAS.items():
+            value = usage['steps_charged' if field == 'steps' else field]
+            charged[field] += integer(value, 0, min(one[prescribed], limits[field]), field)
+        integer(usage['accepted_steps'], 0, usage['steps_charged'], 'pas acceptés')
+        _require(usage['steps_charged'] >= usage['trajectories']
+                 and bool(usage['steps_charged']) == bool(usage['trajectories']), 'pas débités et appels')
+        pairs.add((key, point))
+    return pairs, charged if attempts else None
+
+
+def _estimate(budget, grids, prepared, policy, strategy, caps, attempts, retry_attempts):
+    _require(type(retry_attempts) is bool, 'option de reprise des tentatives')
     _require(policy in ('complete', 'stop_on_violation'), 'politique de poursuite')
     _require(type(grids) is dict and 1 <= len(grids) <= 16, 'une à seize variantes requises')
     _require(not isinstance(prepared, (str, bytes)), 'liste de grilles préparées')
@@ -132,21 +157,34 @@ def _estimate(budget, grids, prepared, policy, strategy, caps):
                              examined=list(grid['examined']), pending=list(grid['pending']),
                              planned_points=[], deferred_points=[], counterexamples=list(grid['counterexamples']))
 
+    attempted, charges = _attempts(attempts, variants, order, budget['limits_per_job'], one)
+    for key, item in variants.items():
+        pending = [point for point in order if point in item['pending']]
+        if policy == 'stop_on_violation' and item['counterexamples']:
+            item['deferred_points'] = pending
+        if charges:
+            item['held_points'] = [] if retry_attempts or item['deferred_points'] else [
+                point for point in pending if (key, point) in attempted]
+
     unresolved = {key for key, grid in grids.items() if any(r['status'] == 'unresolved' for r in grid['rows'])}
-    schedule, window = campaign_order.plan(order, variants, unresolved, policy, strategy, caps, one)
+    schedule, window = campaign_order.plan(order, variants, unresolved, policy, strategy, caps, one,
+                                           attempted=charges)
     for key, point in schedule:
         item = variants[key]
         item['planned_points'].append(point)
         queue.append(dict(candidate=key, point=point,
                           needs_preparation=point != item['nominal'] and not item['prepared']))
 
+    categories = ('planned', 'deferred', 'held') if charges else ('planned', 'deferred')
     for item in variants.values():
-        if policy == 'stop_on_violation' and item['counterexamples']:
-            item['deferred_points'] = [p for p in order if p in item['pending']]
-        for label, count in zip(_TOTALS, (len(order), len(item['pending']), len(item['planned_points']),
-                                          len(item['deferred_points'])), strict=True):
-            item[label] = _scale(one, count)
-    totals = {k: _scale(one, sum(v[k]['candidates'] for v in variants.values())) for k in _TOTALS}
+        item['at_maximum'] = _scale(one, len(order))
+        item['remaining'] = _scale(one, len(item['pending']))
+        for label in categories:
+            item[label] = _scale(one, len(item[label + '_points']))
+        _require(sum(item[k]['candidates'] for k in categories) == len(item['pending']),
+                 'répartition des points en attente')
+    totals = {k: _scale(one, sum(v[k]['candidates'] for v in variants.values()))
+              for k in ('at_maximum', 'remaining', *categories)}
     if window is not None:
         totals['window'] = window
     return dict(totals, policy=policy, protocol_sha256=budget['protocol_sha256'], per_point=one,
@@ -155,7 +193,8 @@ def _estimate(budget, grids, prepared, policy, strategy, caps):
                 per_candidate=variants, queue=queue)
 
 
-def estimate(nominal_budget, grids, *, prepared=(), policy='complete', order=None, caps=None):
+def estimate(nominal_budget, grids, *, prepared=(), policy='complete', order=None, caps=None,
+             attempts=(), retry_attempts=False):
     """Plan candidate-point pairs from comparison_budget.estimate and play_grid.evaluate.
 
     The counter 'candidates' counts frozen programs, one per pair. All nominal
@@ -163,9 +202,13 @@ def estimate(nominal_budget, grids, *, prepared=(), policy='complete', order=Non
     Only the optional stop_on_violation policy can defer pending points.
     An explicit order or cumulative caps adds a window over the full queue.
     Every supplied study counts as one prescribed point, regardless of caches.
+    Distinct partial runs count separately against caps at their charged cost.
+    Each attempt supplies candidate, point and usage from the receipt reader.
+    Holds apply only to pending points. Retrying lifts the hold without
+    refunding past charges or overriding a stop_on_violation deferral.
     """
     try:
-        return _estimate(nominal_budget, grids, prepared, policy, order, caps)
+        return _estimate(nominal_budget, grids, prepared, policy, order, caps, attempts, retry_attempts)
     except (KeyError, TypeError, IndexError, AttributeError, ArithmeticError, RecursionError) as exc:
         raise ValueError('Inventaire de campagne incomplet ou incohérent') from exc
 
@@ -183,7 +226,11 @@ def render(value):
     policy = ('tous les points' if value['policy'] == 'complete'
               else 'report après un échec obligatoire confirmé')
     lines = ['Plan de calcul · ' + policy]
-    for title, label in zip(('Ensemble', 'Sans dossier relu', 'Planifiés', 'Différés'), _TOTALS, strict=True):
+    titles = dict(at_maximum='Ensemble', remaining='Sans dossier relu', planned='Planifiés', deferred='Différés')
+    if 'held' in value:
+        titles['remaining'] = 'Sans étude complète'
+        titles['held'] = 'Suspendus après tentative'
+    for label, title in titles.items():
         counts = value[label]
         lines.append(f"{title} · {quantity(counts['candidates'], 'couple')} variante-point "
                      f"· {quantity(counts['scenarios'], 'scénario')} "
@@ -194,6 +241,8 @@ def render(value):
         lines.append(f"{key} · {scope} · {len(item['examined'])}/{item['at_maximum']['candidates']} points relus "
                      f"· {quantity(item['planned']['candidates'], 'planifié')} "
                      f"· {quantity(item['deferred']['candidates'], 'différé')}")
+        if item.get('held_points'):
+            lines.append(f"{key} · points suspendus · " + ', '.join(item['held_points']))
     limits = value['limits_per_job']
     lines.append(f"Quotas par point · {quantity(limits['fits'], 'ajustement')} "
                  f"· {quantity(limits['trajectories'], 'appel')} de trajectoire · {limits['steps']} pas")
@@ -209,5 +258,5 @@ def render(value):
         first = value['queue'][0]
         action = 'préparer la grille' if first['needs_preparation'] else 'programme disponible'
         lines.append(f"Prochain point · {first['candidate']} / {first['point']} · {action}")
-    lines.append('Passages complets prescrits. Les dossiers relus ne renseignent pas la consommation réelle.')
+    lines.append('Les coûts prescrits par point ne permettent pas de déduire la consommation réelle.')
     return '\n'.join(lines)
