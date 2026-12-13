@@ -1,9 +1,10 @@
 """Synthetic child records only. These bundles are not scientific evidence."""
 from copy import deepcopy
+import shutil
 
 import pytest
 
-from didgeridoo_optimizer.pipeline import campaign_usage
+from didgeridoo_optimizer.pipeline import assembly_campaign, campaign_usage, played_search
 from didgeridoo_optimizer.reporting import played_search as native
 
 
@@ -144,3 +145,116 @@ def test_failed_call_without_result_still_charges_its_quota(tmp_path):
     pins = _bundle(tmp_path, change=interrupted)
     assert campaign_usage.read_usage(tmp_path, **pins) == dict(
         fits=1, trajectories=1, steps_charged=8, accepted_steps=0)
+
+
+def test_copy_with_reformatted_marker_is_one_attempt(tmp_path, monkeypatch):
+    first, copy, retry = [tmp_path / name for name in ('first', 'copy', 'retry')]
+    first.mkdir()
+    pins = _bundle(first, 'rejected')
+    shutil.copytree(first, copy)
+    with (copy / 'execution.completed.json').open('ab') as out:
+        out.write(b'\n')
+    assert assembly_campaign._closure(copy) != pins['execution_sha256']
+    retry.mkdir()
+    _bundle(retry, 'rejected', lambda r, e, a: e['children'][1].update(pid=981))
+    view = dict(variants={'v': dict(entries={'p': dict(job='job')})})
+    diagnostic = dict(status='partial', closure_confirmed=True, diagnostic_only=True, ok=False,
+                      context_sha256=pins['context_sha256'])
+    monkeypatch.setattr(assembly_campaign.study, 'read_attempted_program', lambda *_: diagnostic)
+
+    def history(second):
+        inputs = dict(results={}, attempts={'v': {'p': [first, second]}})
+        return assembly_campaign._read(view, inputs)[2]
+
+    with pytest.raises(ValueError, match='répétée'):
+        history(copy)
+    assert sum(a['usage']['fits'] for a in history(retry)) == 2
+
+
+def test_screened_complete_cannot_charge_an_orphan_fit(tmp_path):
+    def orphan(result, execution, artifacts):
+        log = 'child-0002.log'
+        (tmp_path / log).write_bytes(b'')
+        execution['children'].append(dict(execution['children'][0], kind='fit', log=log))
+        result['counters'].update(fits=1, children=2)
+        result['counters']['reserved'].update(fits=1, children=2)
+
+    pins = _bundle(tmp_path, 'screened', orphan)
+    with pytest.raises(ValueError, match='ajustement'):
+        campaign_usage.read_usage(tmp_path, **pins)
+
+
+def test_one_fit_receipt_cannot_back_two_directories(tmp_path):
+    def alias(result, execution, artifacts):
+        name = 'candidate-001/fit-other'
+        result['search']['history'][0]['units'][1]['fit'] = name
+        artifacts[name + '/child.json'] = artifacts['candidate-001/fit-nominal/child.json']
+
+    pins = _bundle(tmp_path, 'cached', alias)
+    with pytest.raises(ValueError, match='ajustement'):
+        campaign_usage.read_usage(tmp_path, **pins)
+
+
+def _timeout(root, resumed, damage=None):
+    """Legacy state_trajectory appends a segment only *after* reading a result."""
+    def interrupt(result, execution, artifacts):
+        plan = result['plan']
+        spec = plan['scenarios'][0]
+        plan.update(paths=dict(config=str(root / 'config.json')))
+        plan['job'].update(fit=dict(backend='state'), scenarios=[dict(id='high')])
+        plan.pop('context_sha256')
+        plan['context_sha256'] = native.digest(plan)
+        row = result['search']['history'][0]
+        design = 'candidate-001/design-nominal.json'
+        artifacts[design] = {}
+        row.update(candidate=1, configurations={'nominal': dict(design=design)})
+        unit = row['units'][0]
+        unit.update(configuration='nominal', status='partial')
+        unit['segments'].pop()
+        del artifacts['candidate-001/experiment-high-1/result.json']
+        if resumed:
+            unit['output'] = unit['segments'][0]['output'] = 'candidate-001/experiment-high'
+            artifacts[unit['output'] + '/result.json'] = artifacts.pop('candidate-001/experiment-high-0/result.json')
+        else:
+            del unit['output'], unit['segments'], artifacts['candidate-001/experiment-high-0/result.json']
+            execution['children'].pop()
+            (root / 'child-0004.log').unlink()
+            for counts in (result['counters'], result['counters']['reserved']):
+                counts.update(steps_charged=4, trajectories=1, children=3)
+        before = result['counters']['accepted_steps'] = 4 if resumed else 0
+        request = played_search.instantiate(spec['template'], plan['paths']['config'],
+                                            root / design, root / unit['fit'] / 'model.json')
+        source = root / 'candidate-001/plan-high.json'
+        source.parent.mkdir()
+        native.write_json(source, request)
+        folder = 'candidate-001/experiment-high' + ('-resume-001' if resumed else '')
+        rp = dict(request=request, output=str(root / folder), accepted_before=before, steps_this_run=4,
+                  request_source=dict(path=str(source), sha256=native.file_sha256(source)))
+        receipt = execution['children'][-1]
+        receipt.update(exit_code=-15, timeout_or_error='child_timeout',
+                       input_bytes=sum(map(len, played_search._input_chunks(dict(plan=rp)))))
+        if damage == 'quota':
+            rp['steps_this_run'] = 3
+        if damage == 'source':
+            rp['request_source']['sha256'] = '0' * 64
+        if damage == 'receipt':
+            receipt['input_bytes'] += 1
+        if damage != 'missing':
+            artifacts[folder + '/plan.json'] = rp
+
+    return _bundle(root, 'resume', interrupt)
+
+
+@pytest.mark.parametrize('resumed', [False, True])
+def test_legacy_timeout_without_appended_segment(tmp_path, resumed):
+    pins = _timeout(tmp_path, resumed)
+    assert campaign_usage.read_usage(tmp_path, **pins) == dict(
+        fits=1, trajectories=2 if resumed else 1, steps_charged=8 if resumed else 4,
+        accepted_steps=4 if resumed else 0)
+
+
+@pytest.mark.parametrize('damage', ['missing', 'quota', 'source', 'receipt'])
+def test_unmatched_trajectory_is_not_a_timeout(tmp_path, damage):
+    pins = _timeout(tmp_path, False, damage)
+    with pytest.raises(ValueError):
+        campaign_usage.read_usage(tmp_path, **pins)

@@ -54,26 +54,70 @@ def _unit_steps(unit, cost, manifest, read, trajectories):
     return before
 
 
-def _check_units(result, receipts, children, manifest, read):
-    costs = {s['id']: _scenario_cost(s) for s in result['plan']['scenarios']}
+def _missing_call(root, row, unit, spec, plan, before, cost, child, manifest, read):
+    """A legacy saved_state call can stop before its segment is appended."""
+    segments = unit.get('segments', [])
+    if (unit['verified'] or unit.get('status') not in (None, 'partial') or
+            spec['template']['case']['kind'] != 'saved_state' or played_search.batched(plan) or
+            before >= cost['steps'] or ('output' in unit) != bool(segments)):
+        return False
+    folder = f"candidate-{row['candidate']:03d}"
+    sid = spec['id']
+    request = f'{folder}/plan-{sid}.json'
+    output = f'{folder}/experiment-{sid}'
+    if segments:
+        output += f'-resume-{len(segments):03d}'
+    if output + '/plan.json' not in manifest or output + '/result.json' in manifest:
+        return False
+    # Match the exact scenario, invocation and quota. A spare receipt alone
+    # cannot establish that an interrupted call was actually launched.
+    rp = read(output + '/plan.json')
+    design = row['configurations'][spec['configuration']]['design']
+    expected = played_search.instantiate(spec['template'], plan['paths']['config'],
+                                         native.local(root, design), native.local(root, unit['fit']) / 'model.json')
+    source = dict(path=str(root / request), sha256=manifest[request])
+    quota = min(cost['steps_per_call'], cost['steps'] - before)
+    played_search.batch_receipt(child, 'trajectory', quota)
+    size = sum(map(len, played_search._input_chunks(dict(plan=rp))))
+    return (native.digest(read(request)) == native.digest(expected) and
+            native.digest([rp['request'], rp['request_source'], rp['output'], rp['accepted_before'],
+                           rp['steps_this_run'], child['input_bytes']]) ==
+            native.digest([expected, source, str(root / output), before, quota, size]))
+
+
+def _check_units(root, result, children, manifest, read):
+    plan = result['plan']
+    specs = {s['id']: s for s in plan['scenarios']}
+    calls = [c for c in children if c['launched'] and c['kind'] == 'trajectory']
     trajectories = []
+    remaining_fits = {native.digest(c) for c in children if c['launched'] and c['kind'] == 'fit'}
     fits = set()
     accepted = 0
     for row in result['search']['history']:
         for unit in row['units']:
             if unit['fit'] not in fits:
-                fit = read(unit['fit'] + '/child.json')
-                if fit['kind'] != 'fit' or native.digest(fit) not in receipts:
-                    raise ValueError('Ajustement absent des reçus')
+                fit = native.digest(read(unit['fit'] + '/child.json'))
+                if fit not in remaining_fits:
+                    raise ValueError('Reçu d’ajustement absent ou déjà affecté')
+                remaining_fits.remove(fit)
                 fits.add(unit['fit'])
-            accepted += _unit_steps(unit, costs[unit['scenario']], manifest, read, trajectories)
+            spec = specs[unit['scenario']]
+            cost = _scenario_cost(spec)
+            before = _unit_steps(unit, cost, manifest, read, trajectories)
+            accepted += before
+            index = len(trajectories)
+            if (result['status'] == 'partial' and index < len(calls) and
+                    _missing_call(root, row, unit, spec, plan, before, cost, calls[index], manifest, read)):
+                trajectories.append(native.digest(calls[index]))
+    if result['status'] == 'complete' and remaining_fits:
+        raise ValueError('Reçu d’ajustement sans unité')
     if accepted != result['counters']['accepted_steps']:
         raise ValueError('Somme des pas acceptés incohérente')
-    if trajectories != [native.digest(c) for c in children if c['launched'] and c['kind'] == 'trajectory']:
+    if trajectories != [native.digest(c) for c in calls]:
         raise ValueError('Appels de trajectoire différents des reçus')
 
 
-def _read(root, context_sha256, execution_sha256, status):
+def _read(root, context_sha256, execution_sha256, status, seen):
     if native.safe_path(root / 'execution.cancelled.json', exists=False).exists():
         raise ValueError('Clôture annulée')
     marker = _pinned(root, 'execution.completed.json', execution_sha256)
@@ -98,16 +142,23 @@ def _read(root, context_sha256, execution_sha256, status):
         raise ValueError('Programme de consommation différent')
     children = execution['children']
     # Reuse the native launched/reserved ledger for both closure types.
-    receipts = assembly_attempts._receipts(plan, result, children, manifest)
+    assembly_attempts._receipts(plan, result, children, manifest)
     for child in children:
         played_search.batch_receipt(child, child['kind'], child['steps_charged'])
-    _check_units(result, receipts, children, manifest, read)
+    _check_units(root, result, children, manifest, read)
+    if seen is not None:
+        # Keep the byte pin above for stability, but compare parsed receipts
+        # across directories. A fresh launch of the same job has new receipts.
+        identity = native.digest([context_sha256, children] if children else execution)
+        if identity in seen:
+            raise ValueError('Clôture de tentative répétée')
+        seen.add(identity)
     return {key: result['counters'][key] for key in _FIELDS}
 
 
-def read_usage(root, *, context_sha256, execution_sha256, status):
+def read_usage(root, *, context_sha256, execution_sha256, status, seen=None):
     """Count launched work for a natively verified closure pinned by its marker SHA."""
     try:
-        return _read(native.safe_path(root), context_sha256, execution_sha256, status)
+        return _read(native.safe_path(root), context_sha256, execution_sha256, status, seen)
     except (OSError, KeyError, TypeError, IndexError, AttributeError, ArithmeticError, RecursionError) as exc:
         raise ValueError('Consommation du dossier non vérifiable') from exc

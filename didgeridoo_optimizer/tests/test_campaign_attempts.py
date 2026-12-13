@@ -42,7 +42,7 @@ def test_partial_history_survives_later_result_and_preserves_receipts(ready, tmp
         assert prepared == job and root in (old, retry)
         return diag
 
-    def usage(root, *, context_sha256, execution_sha256, status):
+    def usage(root, *, context_sha256, execution_sha256, status, seen=None):
         assert execution_sha256 == flow._closure(root)
         if root == success:
             assert status == 'complete'

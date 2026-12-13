@@ -83,15 +83,16 @@ def _closure(path):
         raise ValueError('Clôture absente. Utiliser assembly_study attempts pour le diagnostic seul.') from exc
 
 
-def _record(root, digest, value, status):
+def _record(root, digest, value, status, seen=None):
     context = value['context_sha256']
-    usage = campaign_usage.read_usage(root, context_sha256=context, execution_sha256=digest, status=status)
+    usage = campaign_usage.read_usage(root, context_sha256=context, execution_sha256=digest, status=status, seen=seen)
     return dict(path=str(root), execution_sha256=digest, context_sha256=context, usage=usage)
 
 
 def _read(view, inputs):
     results, evidence, attempts = {}, {}, []
     seen = set()
+    attempts_seen = set()
     for key, variant in view['variants'].items():
         supplied = inputs['results'].get(key, {})
         partial = inputs.get('attempts', {}).get(key, {})
@@ -114,7 +115,7 @@ def _read(view, inputs):
                 if (diagnostic['status'] != 'partial' or diagnostic['closure_confirmed'] is not True
                         or diagnostic['diagnostic_only'] is not True or diagnostic['ok'] is not False):
                     raise ValueError('Tentative partielle confirmée requise')
-                record = _record(root, digest, diagnostic, 'partial')
+                record = _record(root, digest, diagnostic, 'partial', attempts_seen)
                 attempts.append(dict(record, candidate=key, point=point, diagnostic=diagnostic))
     return results, evidence, attempts
 
