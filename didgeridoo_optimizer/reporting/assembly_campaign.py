@@ -67,6 +67,7 @@ def _measures(row, minima):
         _result(game, 'pitch', binding, pitch['role'], pitch['status'])
         declarations.append(['pitch', pitch['target'], pitch['tolerance'],
                              [labels[binding, w['window']] for w in pitch['windows']]])
+        statuses = set()
         for w in pitch['windows']:
             _require((w['evidence'] != 'not_acquired') == row['acquired']
                      and (w['hz'] is None) == (w['margin'] is None), 'acquisition ou marge de hauteur')
@@ -74,8 +75,23 @@ def _measures(row, minima):
                 unit = 'cent' if pitch['tolerance']['unit'] == 'cent' else 'Hz'
                 _require(w['margin_unit'] == unit and w['status'] == ('pass' if w['margin'] >= 0 else 'fail'),
                          'unité ou verdict local de hauteur')
+            else:
+                _require(w['status'] == ('unresolved' if row['acquired'] else 'not_evaluated'),
+                         'verdict de fenêtre sans fréquence')
+            statuses.add(w['status'])
             ref = dict(binding=binding, scenario=pitch['scenario'], window=w['window'])
             _record(minima, sid, 'pitch', binding, pitch['role'], w['margin'], w['margin_unit'], [ref])
+        # Match the native priority in register_target.evaluate_criteria.
+        # An unavailable window keeps the binding unresolved even if another misses its target.
+        if not row['acquired']:
+            expected = 'not_evaluated'
+        elif 'unresolved' in statuses:
+            expected = 'unresolved'
+        else:
+            expected = 'fail' if 'fail' in statuses else 'pass'
+        _require(pitch['status'] == expected
+                 and pitch['blocking'] is (pitch['role'] == 'hard' and expected != 'pass'),
+                 'verdict de liaison différent de ses fenêtres')
     for key, axis in [('comparisons', 'comparison'), ('repeats', 'repeat')]:
         for item in game[key]:
             _result(game, axis, item['id'], item['role'], item['status'])

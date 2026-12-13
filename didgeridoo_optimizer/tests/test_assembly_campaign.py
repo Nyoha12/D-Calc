@@ -27,9 +27,9 @@ ONE, TWO, THREE = [f'candidate_{n:03d}' for n in range(1, 4)]
 ALL = {sid: {} for sid in (PLUS, ZERO, MINUS)}
 
 
-def _sample(example, *, last=70., soft=70., pressure=3500.):
+def _sample(example, *, first=70., last=70., soft=70., pressure=3500.):
     plan, manifest, declared, origin, static = example
-    samples = dict(essai=[70., last], pression_basse=[soft, soft])
+    samples = dict(essai=[first, last], pression_basse=[soft, soft])
     answer = synthetic(plan, manifest, samples, pressure=pressure)
     row, = answer['candidates']
     for binding in row['bindings']:
@@ -149,6 +149,28 @@ def test_no_compensation_and_no_elimination_for_missing_frequencies(campaign):
     assert b['status'] == 'violated' and b['counterexamples'] == b['unresolved'] == [MINUS]
     assert not study['witnesses_on_tested_grid'] and not study['witnesses_nominal_play_and_passive_grid']
     assert 'marge -200 Pa' in render(study)
+
+
+def test_missing_window_keeps_native_priority_over_a_local_miss(campaign):
+    nominal, grids = campaign({**ALL, PLUS: dict(first=71., last=None)})
+    point = next(row for row in grids[ONE]['rows'] if row['id'] == PLUS)
+    pitch = next(p for p in point['game']['pitches'] if p['binding'] == 'nominal')
+    assert [w['status'] for w in pitch['windows']] == ['fail', 'unresolved']
+    assert pitch['status'] == 'unresolved'
+    result = compare(nominal, grids)
+    row = result['candidates'][0]
+    assert row['status'] == 'unresolved' and row['unresolved'] == [PLUS]
+    assert not row['counterexamples'] and not result['witnesses_on_tested_grid']
+
+
+def test_contradictory_window_cannot_retain_a_grid_witness(full):
+    nominal, grids = deepcopy(full)
+    point = next(row for row in grids[ONE]['rows'] if row['id'] == PLUS)
+    pitch = next(p for p in point['game']['pitches'] if p['binding'] == 'nominal')
+    assert pitch['status'] == 'pass' and grids[ONE]['witness_on_tested_grid']
+    pitch['windows'][0].update(status='fail', margin=-1.)
+    with pytest.raises(ValueError, match='verdict de liaison'):
+        compare(nominal, grids)
 
 
 def test_observed_pitch_is_not_a_hard_failure(campaign):
