@@ -165,6 +165,7 @@ def test_native_failure_and_unknown_window_remain_visible(grid):
     lambda d: d.update(physical_validation=True),
     lambda d: d.update(continuous_robustness_certified=True),
     lambda d: d.update(global_optimum_proven=True),
+    lambda d: d.update(pareto=[SECOND]),
     lambda d: d.update(passive_best=[OUTSIDE]),
     lambda d: d.update(passive_best=[SECOND]),
     lambda d: d['candidates'][0]['worst_limiting'].clear(),
@@ -182,12 +183,22 @@ def test_bad_grid_or_other_pitch_request_refused(grid, change):
         compare(altered, {CENTRE: evaluate(CENTRE, SUCCESS)})
 
 
+def _window(report):
+    configs = report['registers']['candidates'][0]['configurations']
+    groups = next(iter(configs.values()))['registers']
+    return next(iter(groups.values()))['bindings'][0]['windows'][0]
+
+
 @pytest.mark.parametrize('change', [
     lambda r: r.update(ok=1),
     lambda r: r.update(status='partial'),
     lambda r: r.update(physical_validation=True),
     lambda r: r.update(manufacturing={}),
     lambda r: r.update(study_conforming=False),
+    lambda r: _window(r).update(hz=999.),
+    lambda r: _window(r).update(residual_hz=999.),
+    lambda r: _window(r).update(status='fail'),
+    lambda r: _window(r).update(error_cents=-999.),
     lambda r: r['program'].update(mode='selected'),
     lambda r: r['program'].update(status='partial'),
     lambda r: r['program'].update(program_witnesses=[]),

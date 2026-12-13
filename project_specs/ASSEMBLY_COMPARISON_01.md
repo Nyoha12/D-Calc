@@ -16,6 +16,9 @@ Trois questions se lisent séparément.
 Un échec de tenue suffit pour écarter un candidat du bilan combiné, même si
 sa marge passive est la meilleure. Une variante jamais essayée reste visible.
 Une observation facultative hors tolérance ne bloque aucune obligation.
+Si le jeu est entièrement en observation, le bilan reste descriptif même
+quand toutes les cotes sont bonnes. Un témoin combiné exige au moins une
+obligation portant sur le jeu, un intervalle entre montages ou une tenue.
 
 ## Essayer un corps fixe sans simuler le jeu
 

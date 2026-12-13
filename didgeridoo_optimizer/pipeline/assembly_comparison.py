@@ -161,6 +161,12 @@ def _locations(folder, receipt):
 
 
 def _summary(status, folder, data, receipt, budget, studies=None):
+    if studies:
+        manifests = {e['id']: e['files']['links.json'] for e in receipt['entries']}
+        for key, study in studies.items():
+            if (study['registers']['assembly_play_sha256'] != manifests.get(key)
+                    or study['study_sha256'] != receipt['study']['sha256']):
+                raise ValueError('Étude ou programme attribué à une autre variante')
     decision = comparison.compare(data['decision'], studies or {})
     if decision['admitted'] != list(data['exports']):
         raise ValueError('Variantes de jeu et de fabrication divergentes')

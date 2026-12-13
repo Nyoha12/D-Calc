@@ -13,7 +13,7 @@ import re
 
 from ..nonlinear.passive_resonator import digest, json_copy
 from ..optimization import assembly_repeats, assembly_robustness, played_intervals
-from . import study_progress
+from . import assembly_registers, study_progress
 
 
 def _require(ok, reason):
@@ -77,8 +77,11 @@ def _grid(decision):
     admitted = list(worst)
     _same(decision['nominal_best'], assembly_robustness._best(nominal), 'classement nominal')
     _same(decision['passive_best'], assembly_robustness._best(worst), 'classement sur grille')
-    front = decision['pareto']
-    _require(bool(front) == bool(admitted) and front == [k for k in admitted if k in front], 'front passif')
+    # Check every dominance relation on the exact native ratios, including ties.
+    front = [b for b in admitted if not any(
+        nominal[a] >= nominal[b] and worst[a] >= worst[b]
+        and (nominal[a] > nominal[b] or worst[a] > worst[b]) for a in admitted)]
+    _same(decision['pareto'], front, 'front passif')
     _same(decision['witnesses'], [r['id'] for r in rows if r['status'] == 'satisfied'], 'témoins de grille')
     return admitted, unsupported
 
@@ -120,12 +123,14 @@ def _pitches(study, row, reg):
                 link = remaining.pop(key)
                 _same([cid, label, [w['window'] for w in proof['windows']], [w['row_index'] for w in proof['windows']]],
                       [link['configuration'], labels[key], link['windows'], link['row_indices']], 'liaison de jeu')
-                fields = ('projection', 'criterion', 'scenario', 'target', 'tolerance', 'role', 'status', 'blocking')
-                _same([proof[k] for k in fields], [link[k] for k in fields], 'preuve de registre')
-                for w in proof['windows']:
-                    source = row['criteria'][w['row_index']]
-                    _same([w['margin'], w['margin_unit'], proof['target_hz']],
-                          [source['margin'], source['margin_unit'], source['target_si']], 'marge de hauteur')
+                # The native reader already checked the full template. Reuse its
+                # window evaluator on this binding to check every displayed value.
+                declared = {k: v for k, v in link.items()
+                            if k not in ('row_indices', 'verified', 'status', 'blocking')}
+                criterion = {k: declared[k] for k in ('id', 'windows', 'role', 'target', 'tolerance')}
+                template = dict(criteria=[dict(criterion, observable='played_frequency')])
+                expected = assembly_registers._binding(row, declared, link, dict(template=template), link['row_indices'])
+                _same(proof, expected, 'preuve de registre ou fenêtre différente')
                 pitches.append(dict(proof, configuration=cid, register=label))
     _require(not remaining, 'liaison absente des registres')
     return pitches
@@ -201,7 +206,10 @@ def _study(result, obligations):
     protocol = digest([result['study_sha256'], study, registers['scenarios'], links, comparisons,
                        program['intervals'], policy])
     ratios = [r for r in row['criteria'] if r['kind'] == 'played' and r['observable'] == 'frequency_ratio']
-    return protocol, dict(checks, context_sha256=result['context_sha256'], study_sha256=result['study_sha256'],
+    mandatory = any(r['kind'] == 'played' and r['role'] == 'hard' for r in row['criteria']) or any(
+        r['role'] == 'hard' for r in (*row['comparisons'], *rep['groups']))
+    return protocol, dict(checks, mandatory_play=mandatory,
+                          context_sha256=result['context_sha256'], study_sha256=result['study_sha256'],
                           pitches=_pitches(study, row, reg), repeats=rep['groups'],
                           comparisons=row['comparisons'], ratios=ratios)
 
@@ -225,6 +233,8 @@ def _compare(decision, studies):
             contexts.add(game['context_sha256'])
             examined.append(key)
             status = game['status']
+            if status == 'satisfied' and not game['mandatory_play']:
+                status = 'descriptive'
             if status == 'satisfied':
                 witnesses.append(key)
         rows.append(dict(id=key, status=status, fabrication=candidate, nominal_play=game,
@@ -295,6 +305,8 @@ def render_comparison(value):
             continue
         programme = 'conforme' if game['program_conforming'] else 'conformité non établie'
         lines.append(f"  Natif {_LABEL[game['native_status']]} · programme avec intervalles {programme}")
+        if not game['mandatory_play']:
+            lines.append('  Jeu en observation seule · aucun témoin de jeu ne peut être retenu.')
         lines.extend(_margins(game))
         for key, label in [('violations', 'Échecs'), ('unresolved', 'Inconnues'), ('observations', 'Observations')]:
             if game[key]:

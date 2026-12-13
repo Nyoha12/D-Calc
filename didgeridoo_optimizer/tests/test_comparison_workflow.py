@@ -19,11 +19,13 @@ from didgeridoo_optimizer.tests.test_assembly_robust import AP, inputs
 from didgeridoo_optimizer.tests.test_assembly_robust_cli import cli, read
 
 
-def passive(tmp, bounds=(119.7, 120.3)):
+def passive(tmp, bounds=(119.7, 120.3), *, observe=False):
     options = inputs()
     request = yaml.safe_load((AP / 'fixed_request.yaml').read_text())
     criterion = request['projections'][0]['request']['criteria'][0]
     criterion['bounds'] = [dict(value=v, unit='cm') for v in bounds]
+    if observe:
+        request['projections'][0]['request']['criteria'][1]['role'] = 'observe'
     options['request'] = tmp / 'request.json'
     options['request'].write_text(json.dumps(request))
     paths = [arg for key, value in options.items() for arg in ('--' + key, value)]
@@ -97,7 +99,7 @@ def test_one_launch_by_id_only_and_no_unasked_for_calculations(prepared, tmp_pat
     assert calls == [str(Path(summary['jobs']['candidate_002']) / 'job.json')]
 
 
-def _scalar_study(plan, manifest, first, last):
+def _scalar_study(plan, manifest, first, last, *, separate_study=None):
     """Real static verification on this stock, synthetic frequency windows only."""
     from didgeridoo_optimizer.optimization.played_budget import estimate_played_budget
 
@@ -121,7 +123,7 @@ def _scalar_study(plan, manifest, first, last):
     assert row['conforming']
     trial = core.poll(plan['variables'], plan['initial'], plan['alternatives'], plan['job']['search'],
                       plan['job']['budgets']['candidates'], lambda *args: row,
-                      study_check=played_witness.study_check(plan))
+                      study_check=played_witness.study_check(plan) if not separate_study else None)
     files = {row['file']: row, row['assembly_file']: static['assembly'], prefix + 'static.json': static,
              prefix + 'design-nominal.json': item['design'],
              prefix + 'geometry-nominal.json': {k: v for k, v in item.items() if k != 'design'}}
@@ -130,9 +132,42 @@ def _scalar_study(plan, manifest, first, last):
                   physical_validation=False, unsupported=[], termination=trial['termination'],
                   request_fully_covered=True, context_sha256=plan['context_sha256'])
     combined = play._combine(report, manifest, plan=plan)
-    result = study._evaluate(plan, manifest, combined, manifest['study'], manifest['study_source'])
+    if separate_study:
+        raw, source, _ = study._study(separate_study, plan, manifest)
+    else:
+        raw, source = manifest['study'], manifest['study_source']
+    result = study._evaluate(plan, manifest, combined, raw, source)
     result['progress'] = study.progress(result, estimate_played_budget(plan))
     return result
+
+
+def test_no_play_witness_from_a_length_alone(tmp_path):
+    opts = passive(tmp_path, observe=True)
+    spec = yaml.safe_load((AP / 'fixed_repeat.yaml').read_text())
+    for item in spec['scenarios']:
+        template = yaml.safe_load((AP / item['template']).read_text())
+        for criterion in template['criteria']:
+            criterion['role'] = 'observe'
+        (tmp_path / item['template']).write_text(json.dumps(template))
+    study_spec = yaml.safe_load(opts['study'].read_text())
+    for group in study_spec['repeats']:
+        group['role'] = 'observe'
+    opts.update(program=tmp_path / 'program.json', study=tmp_path / 'study.json')
+    opts['program'].write_text(json.dumps(spec))
+    opts['study'].write_text(json.dumps(study_spec))
+    folder = tmp_path / 'prepared'
+    summary = flow.prepare(**opts, output_dir=folder)
+    data, receipt, plans, _ = flow._checked(folder)
+    key = 'candidate_001'
+    links = read(Path(summary['jobs'][key]) / 'links.json')
+    result = _scalar_study(plans[key], links, None, None, separate_study=opts['study'])
+    assert result['study_conforming']
+    budget = flow.comparison_budget.estimate(plans, examined=[key])
+    report = flow._summary('report', folder, data, receipt, budget, {key: result})
+    assert report['decision']['witnesses_nominal_play_and_passive_grid'] == []
+    first = report['decision']['candidates'][0]
+    assert first['status'] == 'descriptive' and first['nominal_play']['mandatory_play'] is False
+    assert 'Jeu en observation seule' in flow.render(report)
 
 
 def test_passive_best_can_miss_the_played_hold(prepared):
@@ -157,6 +192,8 @@ def test_passive_best_can_miss_the_played_hold(prepared):
     assert [r['status'] for r in result['decision']['candidates']] == ['satisfied', 'violated', 'not_admitted']
     assert data['decision']['witnesses'] == []
     assert one in flow.render(result) and two in flow.render(result)
+    with pytest.raises(ValueError, match='autre variante'):
+        flow._summary('report', folder, data, receipt, budget, {one: studies[two], two: studies[one]})
 
 
 @pytest.mark.parametrize('name', [
