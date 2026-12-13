@@ -52,7 +52,8 @@ def _inputs(config, assembly, request, program, selected_dir):
 
 def _compile(paths, folder):
     raw, program = played_search._source(paths['program'])
-    obj(raw, FIELDS, 'programme', FIELDS)
+    obj(raw, FIELDS | {'witness_policy'}, 'programme', FIELDS)
+    guided = 'witness_policy' in raw
     if raw['schema'] != SCHEMA or raw['mode'] not in ('search', 'selected'):
         raise ValueError('Version ou mode de programme inconnu')
     if (paths['selected_dir'] is not None) != (raw['mode'] == 'selected'):
@@ -77,10 +78,14 @@ def _compile(paths, folder):
         raise ValueError('Demande modifiée pendant la sélection')
     result = compile_bindings(selected['request'], expanded, raw['bindings'], raw['intervals'])
     validate_intervals(raw['comparisons'], result['links'])
-    if raw['mode'] == 'search' and raw['search']['stop_on_witness'] and any(
-            x['role'] == 'hard' for x in raw['comparisons']):
+    needs_joint_stop = (raw['mode'] == 'search' and raw['search']['stop_on_witness'] and
+                        any(x['role'] == 'hard' for x in raw['comparisons']))
+    if guided and (raw['witness_policy'] != 'program' or not needs_joint_stop):
+        raise ValueError('witness_policy exige program, search, stop_on_witness actif '
+                         'et une comparaison obligatoire entre montages')
+    if needs_joint_stop and not guided:
         raise ValueError('Comparaison obligatoire entre montages en recherche, '
-                         'fixer stop_on_witness à false pour ne pas arrêter sur le seul verdict natif')
+                         'fixer stop_on_witness à false ou demander witness_policy program')
 
     if any(x['role'] == 'hard' for x in raw['comparisons']) and not (
             any(c['role'] == 'hard' for part in result['request']['projections']
@@ -102,8 +107,13 @@ def _compile(paths, folder):
                     configurations=selected['configurations'], links=result['links'],
                     intervals=result['intervals'], comparisons=raw['comparisons'],
                     sha256={k: _hash(v) for k, v in files.items()})
+    if guided:
+        manifest['witness_policy'] = 'program'
     files['links.json'] = _encode(manifest)
     job['metadata'] = dict(assembly_play_sha256=_hash(files['links.json']))
+    if guided:
+        job['metadata']['assembly_interval_stop'] = dict(
+            links=result['links'], comparisons=raw['comparisons'])
     files['job.json'] = _encode(job)
     return files, manifest
 
@@ -129,11 +139,11 @@ def _preflight(folder, files):
     return plan
 
 
-def _pitch_ranges(plan, manifest):
+def _pitch_ranges(plan, manifest, *, repeats=()):
     """Necessary conditions on named windows, independent of the instrument.
 
-    Only mandatory pitch targets and declared mandatory ratios restrict the
-    intervals. Round every derived endpoint outwards. No decision here can
+    Mandatory pitch targets, ratios and spread limits restrict the intervals.
+    Round every derived endpoint outwards. No decision here can
     establish that a scalar is observable or a configuration is playable.
     """
     ranges = {}
@@ -182,6 +192,21 @@ def _pitch_ranges(plan, manifest):
             relations.append((item['id'], endpoint(item['from']), endpoint(item['to']),
                               target / scale, target * scale))
 
+    # The spread bound is equivalent to the existence of a lower frequency
+    # m such that m <= f_i <= m * scale for all i. One auxiliary vertex per
+    # group keeps this linear in the declared points instead of all pairs.
+    for group in repeats:
+        if group['role'] != 'hard':
+            continue
+        try:
+            scale = math.nextafter(2. ** (group['max_spread_cents'] / 1200), math.inf)
+        except OverflowError:
+            continue
+        vertex = (None, group['id'])
+        points = [endpoint(point) for point in group['points']]
+        ranges[vertex] = (min(ranges[k][0] for k in points), min(ranges[k][1] for k in points))
+        relations.extend((group['id'], vertex, key, 1., scale) for key in points)
+
     # Multiplicative form of Bellman-Ford. Without a contradictory
     # cycle every tight bound comes from a simple path (at most N-1 edges).
     # All bounds are positive and finite thanks to the observation bands.
@@ -207,7 +232,7 @@ def _pitch_ranges(plan, manifest):
         if ranges:
             raise ValueError(f"{changed} • cycle d’intervalles obligatoires incompatible")
     return [dict(scenario=sid, window=wid, minimum_hz=lo, maximum_hz=hi)
-            for (sid, wid), (lo, hi) in ranges.items()]
+            for (sid, wid), (lo, hi) in ranges.items() if sid is not None]
 
 
 def _unavailable(plan):
@@ -233,7 +258,8 @@ def _unavailable(plan):
 
 
 def _describe(folder, plan, manifest, status):
-    return dict(ok=True, status=status, mode=manifest['mode'],
+    extra = {'witness_policy': 'program'} if 'witness_policy' in manifest else {}
+    return dict(ok=True, status=status, mode=manifest['mode'], **extra,
                 job=None if folder is None else str(folder / 'job.json'),
                 selection=manifest['origin']['selection'], configurations=manifest['configurations'],
                 variables=[x['id'] for x in plan['variables']], alternatives=plan['alternatives'],
@@ -314,6 +340,11 @@ def _combine(report, manifest):
                                      all(x['status'] == 'satisfied' for x in required))
         if row['program_conforming']:
             passing.append(row['candidate'])
+    if 'witness_policy' in manifest:
+        if ((report['termination'] == 'assembly_witness_found') != bool(passing)
+                or passing and passing != [report['candidates'][-1]['candidate']]):
+            raise ValueError('Arrêt sur témoin différent du programme relu')
+        report['witness_policy'] = 'program'
     report.update(program_conforming=bool(passing), program_witnesses=passing,
                   physical_validation=False, mode=manifest['mode'],
                   selection=manifest['origin']['selection'], intervals=manifest['intervals'])
@@ -360,6 +391,8 @@ def render(result):
         setting = f" • coulisse {lengths}" if lengths else ''
         lines.append(f"{cid} • {config['deployed_length_m']:.6g} m{setting} • "
                      + ', '.join(config['component_ids']))
+    if result.get('witness_policy') == 'program':
+        lines.append('Arrêt au premier candidat conforme, intervalles obligatoires inclus.')
     if result['mode'] == 'search':
         lines.append('Les cotes ci-dessus décrivent le montage de départ.')
     for item in result['links']:

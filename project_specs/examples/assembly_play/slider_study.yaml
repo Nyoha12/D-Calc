@@ -1,0 +1,17 @@
+schema: dcalc.assembly_study.v1
+registers:
+  - {binding: court, register: drone}
+  - {binding: long, register: drone}
+repeats:
+  - id: tenue_courte
+    role: hard
+    points:
+      - {binding: court, window: early}
+      - {binding: court, window: late}
+    max_spread_cents: 5
+  - id: tenue_longue
+    role: hard
+    points:
+      - {binding: long, window: early}
+      - {binding: long, window: late}
+    max_spread_cents: 5

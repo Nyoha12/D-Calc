@@ -1,0 +1,17 @@
+schema: dcalc.assembly_study.v1
+registers:
+  - {binding: nominal, register: drone}
+  - {binding: doux, register: drone}
+repeats:
+  - id: tenue
+    role: hard
+    points:
+      - {binding: nominal, window: early}
+      - {binding: nominal, window: late}
+    max_spread_cents: 6
+  - id: variation_pression
+    role: observe
+    points:
+      - {binding: nominal, window: late}
+      - {binding: doux, window: late}
+    max_spread_cents: 12
