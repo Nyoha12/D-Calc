@@ -202,7 +202,7 @@ def render(value):
                        ('pending', 'Points non examinés')]:
         if value[key]:
             lines.append(title + ' · ' + ', '.join(value[key]))
-    lines.extend('Portée non couverte · ' + name for name in value['uncovered'])
+    lines.extend('Hors du calcul passif initial · ' + name for name in value['uncovered'])
     lines.append('Témoin limité aux points de la grille examinée.' if value['witness_on_tested_grid']
                  else 'Aucun témoin établi pour la grille entière.')
     lines.append('Aucune garantie entre les points, aucune validation physique ou physiologique, '
