@@ -12,6 +12,9 @@ désigne ici la dispersion des fréquences dans des fenêtres prescrites.
 L’accès au toot par un musicien, la stabilité de l’oscillation entre les
 fenêtres et le timbre restent des questions distinctes.
 
+Pour vérifier la même demande sur plusieurs réglages figés, voir la
+[comparaison après contrôle de fabrication](ASSEMBLY_COMPARISON_01.md).
+
 ## Choisir une demande
 
 | Instrument | Programme | Étude liée | Pour autoriser l’arrêt |

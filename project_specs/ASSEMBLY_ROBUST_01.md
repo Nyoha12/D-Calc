@@ -111,6 +111,10 @@ y compris la conversion en cents. Ces contrôles numériques ne mesurent pas
 l'erreur physique du modèle. La marge de 0,01215 Hz reste faible et ne garantit
 aucun comportement entre les points essayés.
 
+Pour comparer le jeu sur **tous** les réglages passivement admissibles,
+utiliser la [comparaison entre variantes](ASSEMBLY_COMPARISON_01.md).
+Elle conserve aussi les réglages qui ne sont pas premiers au classement passif.
+
 ## Conserver le réglage et le contrôler de nouveau
 
 L'export exige le nom explicite d'un candidat admissible sur la grille passive

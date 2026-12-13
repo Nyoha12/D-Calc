@@ -357,7 +357,8 @@ def shortlist(prepared, result_dir):
         if _identity(*_checked(folder)) != identity or _prefix(root, manifest, identity) != len(rows):
             raise ValueError('Campagne modifiée pendant la sélection')
         return dict(config=manifest['paths']['config'], search_sha256=search_sha256, paths=manifest['paths'],
-                    decision=decision, candidates=rows, exports=exports)
+                    decision=decision, candidates=rows, exports=exports,
+                    variables=answer['variables'], skipped=answer['skipped'])
 
 
 def export(prepared, result_dir, candidate, output_dir):
