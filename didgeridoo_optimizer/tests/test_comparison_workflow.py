@@ -148,7 +148,7 @@ def test_no_play_witness_from_a_length_alone(tmp_path):
         template = yaml.safe_load((AP / item['template']).read_text())
         for criterion in template['criteria']:
             criterion['role'] = 'observe'
-        (tmp_path / item['template']).write_text(json.dumps(template))
+        (tmp_path / item['template']).write_text(yaml.safe_dump(template, sort_keys=False))
     study_spec = yaml.safe_load(opts['study'].read_text())
     for group in study_spec['repeats']:
         group['role'] = 'observe'

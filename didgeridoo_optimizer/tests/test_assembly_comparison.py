@@ -100,6 +100,7 @@ def test_keep_less_promising_profiles_and_unexamined_studies(grid):
         'unexamined', 'unexamined', 'not_admitted', 'unexamined']
     assert nothing['candidates'][2]['fabrication']['counterexamples']
     assert 'Contre-exemple' in render_comparison(nothing)
+    assert ' · valeur ' in render_comparison(nothing) and ' · tolérance ' in render_comparison(nothing)
     studies = {SECOND: evaluate(SECOND, SUCCESS), CENTRE: evaluate(CENTRE, SPREAD)}
     before = deepcopy((decision, studies))
     comparison = compare(decision, studies)

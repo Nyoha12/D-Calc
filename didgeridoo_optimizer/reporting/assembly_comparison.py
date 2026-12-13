@@ -293,14 +293,21 @@ def render_comparison(value):
     for row in value['candidates']:
         grid, game = row['fabrication'], row['nominal_play']
         lines.append(f"{row['id']} · nominal passif {_LABEL[grid['nominal_status']]} "
-                     f"· grille passive {_LABEL[grid['passive_status']]} · jeu nominal {_LABEL[row['status']]}")
+                     f"· contrôle sur grille {_LABEL[grid['passive_status']]} · jeu nominal {_LABEL[row['status']]}")
         for event in grid['worst_limiting']:
             lines.append(f"  Marge passive limitante · {event['projection']}/{event['criterion']} "
                          f"· scénario {event['scenario']} · {event['margin']:+.9g} {event['margin_unit']}")
         for event in grid['counterexamples'] + grid['unresolved']:
             title = 'Contre-exemple' if event['status'] in ('violated', 'geometry_violated') else 'Indéterminé'
+            detail = ''
+            if event['status'] == 'violated':
+                detail = (f" · valeur {event['value_si']:.9g} {event['unit_si']}"
+                          f" · marge {event['margin']:+.9g} {event['margin_unit']}"
+                          f" · tolérance {event['tolerance']:.9g} {event['margin_unit']}")
+            elif event['reason']:
+                detail = f" · {event['reason']}"
             lines.append(f"  {title} · {event['projection']}/{event['criterion'] or 'géométrie'} "
-                         f"· scénario {event['scenario']}")
+                         f"· scénario {event['scenario']}{detail}")
         if game is None:
             continue
         programme = 'conforme' if game['program_conforming'] else 'conformité non établie'
