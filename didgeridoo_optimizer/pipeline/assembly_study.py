@@ -154,7 +154,7 @@ def read_study(prepared, study, result_dir, *, tolerance_prepared=None, toleranc
 
 def render_study(result):
     if result['status'] == 'checked':
-        lines = [play.render(result['program']), 'Registres demandés par liaison']
+        lines = [play.render(result['program'], within_study=True), 'Registres demandés par liaison']
         for link in result['study']['registers']:
             lines.append(f"{link['binding']} · {link['register']}")
         for group in result['study']['repeats']:
@@ -176,7 +176,7 @@ def render_study(result):
     if 'progress' in result:
         lines.append(render_progress(result['progress']))
     lines += [render_registers(result['registers']), render_repeats(result['repeats']),
-              play.render(result['program'])]
+              play.render(result['program'], within_study=True)]
     if 'manufacturing' in result:
         from ..reporting.assembly_sensitivity import render_sensitivity
 

@@ -106,6 +106,10 @@ def test_fixed_native_then_steady_despite_observation(tmp_path):
     assert 'tenue · en échec' in play.render(report)
     evidence = study._evaluate(plan, manifest, report, manifest['study'], manifest['study_source'])
     assert evidence['study_witnesses'] == [2]
+    text = study.render_study(evidence)
+    assert 'Programme hors contrôle de tenue — 1, 2' in text
+    assert 'après contrôle des répétitions — 2' in text
+    assert 'programme complet' not in text
     assert evidence['repeats']['candidates'][1]['groups'][1]['status'] == 'violated'
     progress_report = progress(evidence, estimate_played_budget(plan))
     assert (progress_report['first_native'], progress_report['first_complete']) == (1, 2)
@@ -166,6 +170,17 @@ def test_partial_or_ambiguous_study_stop_refused(tmp_path, bad):
     with pytest.raises(ValueError):
         play.prepare(*FIXED_INPUTS, save(tmp_path / 'p.json', spec), output_dir=folder)
     assert not folder.exists()
+
+
+def test_native_preflight_cannot_drop_the_study_policy(tmp_path):
+    folder = tmp_path / 'prepared'
+    _prepare(folder, 'fixed', FIXED_INPUTS)
+    path = folder / 'job.json'
+    job = read(path)
+    del job['metadata'][gate.STUDY_KEY]
+    save(path, job)
+    with pytest.raises(ValueError, match='policy'):
+        played_search.preflight(path)
 
 
 def test_study_bytes_path_and_producer_are_part_of_the_calculation(tmp_path):

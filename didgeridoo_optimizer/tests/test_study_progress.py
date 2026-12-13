@@ -93,6 +93,19 @@ def test_native_program_and_complete_have_distinct_first_successes(history):
     assert data == before
 
 
+def test_show_local_pitch_without_overriding_the_aggregate(history):
+    result, budget = history((140., 143., 70., 70.))
+    diagnostic = progress(result, budget)
+    pitches = [r for r in diagnostic['candidates'][0]['violations'] if r['axis'] == 'pitch']
+    assert [(r['window'], r['status'], r['window_status']) for r in pitches] == [
+        ('early', 'fail', 'pass'), ('late', 'fail', 'fail')]
+    assert all(r['status_scope'] == 'criterion' for r in pitches)
+    text = render_progress(diagnostic)
+    assert 'fenêtre early dans la tolérance' in text and 'fenêtre late hors tolérance' in text
+    assert 'critère entier — échec' in text
+    assert not result['study_conforming']
+
+
 def test_no_extrapolation_past_last_candidate(history):
     value = progress(*history(INTERVAL, SPREAD))
     assert value['first_native'] == 1 and value['first_complete'] is None

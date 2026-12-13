@@ -252,6 +252,14 @@ def load_inputs(job_path):
                 raise ValueError('Assembly study differs from prepared source')
             inputs['assembly_study'] = actual
             plan['limits'].append('early stop also requires all mandatory study spreads')
+    elif _assembly_play(plan):
+        # A generated JOB must not silently revert to native stopping if its
+        # policy key disappears while the linked manifest still declares it.
+        manifest, source = _source(base / 'links.json')
+        if (source['sha256'] != raw['metadata']['assembly_play_sha256']
+                or manifest.get('schema') != 'dcalc.assembly_play.links.v1'
+                or 'witness_policy' in manifest or 'study' in manifest or 'study_source' in manifest):
+            raise ValueError('Assembly stop policy missing or inconsistent with manifest')
     # Include the exact validation modules loaded by the optional assembly policy.
     plan['producer'] = report.provenance(scalar=True) if scalar else report.provenance()
     if 'starts' in raw['search']:

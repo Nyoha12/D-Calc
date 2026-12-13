@@ -96,6 +96,26 @@ def _candidate(i, row, reg, rep, decision, program, scenarios, repeats, comparis
             if r['role'] == 'observe':
                 observations.append(item)
 
+    # The native verdict spans all windows. Keep the separately verified
+    # local result of each bound pitch without reclassifying the obligation.
+    seen = set()
+    for config in reg['configurations'].values():
+        for group in config['registers'].values():
+            for binding in group['bindings']:
+                for point in binding['windows']:
+                    index = point['row_index']
+                    if type(index) is not int or index in seen:
+                        raise ValueError('Fenêtre de registre mal attribuée')
+                    seen.add(index)
+                    item = details['criterion_index', index]
+                    _same([item['axis'], item['id'], item['scenario'], item['window'],
+                           item['status'], criteria[index]['value_si']],
+                          ['pitch', binding['binding'], binding['scenario'], point['window'],
+                           binding['status'], point['hz']], 'hauteur du registre')
+                    if point['status'] not in ('pass', 'fail', 'unresolved', 'not_evaluated'):
+                        raise ValueError('Statut de fenêtre inconnu')
+                    item.update(status_scope='criterion', window_status=point['status'])
+
     # La tenue n'entre jamais dans le verdict du programme seul.
     intervals_ok = all(r['status'] == 'satisfied' for r in row['comparisons'] if r['role'] == 'hard')
     _same(row['program_conforming'], row['conforming'] and intervals_ok, 'verdict du programme')
@@ -217,6 +237,13 @@ def _describe(item):
     if 'criterion_index' in item:
         source = item['scenario'] or item['configuration']
         title += f" (ligne {item['criterion_index']}, {source})"
+    if 'window_status' in item:
+        local = {'pass': 'dans la tolérance', 'fail': 'hors tolérance',
+                 'unresolved': 'indéterminée', 'not_evaluated': 'non évaluée'}
+        return (f"{title} {item['id']} · critère entier — {_STATES[item['status']]} "
+                f"· fenêtre {item['window']} {local[item['window_status']]}")
+    if item['axis'] == 'repeat' and item['status'] == 'unresolved':
+        return f"{title} {item['id']} · indéterminée"
     return f"{title} {item['id']} · {_STATES[item['status']]}"
 
 

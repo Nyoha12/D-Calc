@@ -40,7 +40,8 @@ def test_rejected_geometry_never_claims_a_played_witness(tmp_path):
     diagnostic = report['progress']
     assert diagnostic['first_native'] is diagnostic['first_complete'] is None
     assert diagnostic['counts']['examined'] == 1
-    assert 'indéterminée' in cli('report', *common, '--text')
+    text = cli('report', *common, '--text')
+    assert 'indéterminée' in text and 'Inconnues' in text and 'tenue' in text
     spec['repeats'][0]['max_spread_cents'] = 7
     save(source, spec)
     assert cli('report', *common, code=2)['status'] == 'refused'

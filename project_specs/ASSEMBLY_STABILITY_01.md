@@ -67,7 +67,8 @@ python -B -m tools.assembly_study report --prepared "$ROOT/fixe" \
   --study "$AP/fixed_study.yaml" --result-dir "$ROOT/jeu" --text
 ```
 
-Le reçu de lancement indique l’état natif du calcul. Le rapport relit les
+Le reçu de lancement indique l’état natif du calcul. Le témoin de `summary.txt`
+correspond lui aussi aux seuls critères natifs. Le rapport relit les
 acquisitions, reconstruit l’ordre des essais et vérifie la décision d’arrêt.
 
 | Indicateur | Lecture |
@@ -86,6 +87,10 @@ permet `assembly_witness_found`. Un ensemble vide d’intervalles obligatoires
 est satisfait. Une observation manquante ou hors limite reste visible dans
 le bilan. Une fréquence obligatoire inconnue empêche de conclure à un succès.
 Un rejet géométrique peut éviter toute simulation de jeu.
+
+Le statut d’une exigence de hauteur couvre toutes ses fenêtres. Le bilan
+indique aussi la décision locale de chaque fenêtre associée à un registre.
+Une seule fenêtre hors tolérance peut donc expliquer l’échec du critère entier.
 
 Le classement natif, les déplacements et les plafonds de calcul sont conservés.
 L’arrêt indique qu’une solution a été trouvée parmi les candidats examinés.

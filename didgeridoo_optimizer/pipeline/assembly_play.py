@@ -397,10 +397,11 @@ def read_program(prepared, result_dir):
     return _combine(report, manifest, plan=plan)
 
 
-def render(result):
+def render(result, *, within_study=False):
     if 'native' in result:
         return (f"Calcul natif • {result['status']} • {result['native']['output']}\n"
-                "La commande report vérifie ensuite le programme complet et ses intervalles.")
+                "Le témoin de summary.txt est natif. Relire le rapport pour vérifier les intervalles "
+                "et, si elle est demandée, la tenue.")
     if 'program_witnesses' in result:
         from ..reporting.assembly_performance import render_performance
 
@@ -410,7 +411,9 @@ def render(result):
                 lines.append(f"Intervalles entre montages du candidat {row['candidate']}")
                 lines.append(render_intervals(row['comparisons']))
         witnesses = ', '.join(map(str, result['program_witnesses']))
-        if result.get('witness_policy') == 'study':
+        if within_study:
+            lines.append('Programme hors contrôle de tenue — ' + (witnesses or 'aucun témoin'))
+        elif result.get('witness_policy') == 'study':
             lines.append('Programme avant contrôle de tenue — ' + (witnesses or 'aucun témoin'))
             labels = {'satisfied': 'respectée', 'violated': 'en échec', 'unresolved': 'indéterminée'}
             for row in result['candidates']:
@@ -433,10 +436,12 @@ def render(result):
         lines.append(f"{cid} • {config['deployed_length_m']:.6g} m{setting} • "
                      + ', '.join(config['component_ids']))
     if result.get('witness_policy') == 'study':
-        lines.append('Arrêt au premier candidat respectant les intervalles et la tenue obligatoires.')
-        for group in result['study']['repeats']:
-            if group['role'] == 'hard':
-                lines.append(f"Tenue {group['id']} · étendue maximale {group['max_spread_cents']:g} cents")
+        lines.append('Arrêt au premier candidat conforme, tenue et intervalles obligatoires inclus.')
+        lines.append('Étude liée — ' + result['study_source']['path'])
+        if not within_study:
+            for group in result['study']['repeats']:
+                if group['role'] == 'hard':
+                    lines.append(f"Tenue · {group['id']} · étendue maximale {group['max_spread_cents']:g} cents")
     if result.get('witness_policy') == 'program':
         lines.append('Arrêt au premier candidat conforme, intervalles obligatoires inclus.')
     if result['mode'] == 'search':
