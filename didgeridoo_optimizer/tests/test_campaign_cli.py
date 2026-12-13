@@ -1,0 +1,64 @@
+"""Read a prepared campaign on disk without launching any play simulation."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from didgeridoo_optimizer.tests.test_play_grid_workflow import ready, KEY, SHORT, CENTER
+
+
+def invoke(*args, expected=0):
+    command = [sys.executable, '-B', '-m', 'tools.assembly_campaign', *map(str, args)]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=70)
+    assert result.returncode == expected, result.stdout[-800:] + result.stderr[-900:]
+    return result.stdout if '--text' in args else json.loads(result.stdout)
+
+
+def test_cli_unprepared_points_still_count(ready):
+    folder, source, grid, _ = ready
+    inventory = folder.parent / 'dossiers.yaml'
+    inventory.write_text(f"""schema: dcalc.assembly_campaign.v1
+comparison: {folder.name}
+grids:
+  - candidate: {KEY}
+    prepared: {grid.name}
+""")
+    result = invoke('--inventory', inventory)
+    assert result['ok'] and result['status'] == 'report'
+    assert result['inventory']['path'] == str(inventory)
+    assert result['grids'][KEY]['path'] == str(grid)
+    assert result['protocol_sha256'] == source['budget']['protocol_sha256']
+    assert result['budget']['at_maximum'] == result['budget']['remaining'] == dict(
+        candidates=6, scenarios=12, fits_no_cache=6, trajectories=12, steps=432000)
+    assert [v['needs_preparation'] for v in result['budget']['queue']] == [False, False, True, False, True, False]
+    assert result['next_action']['arguments'] == ['--prepared', str(folder), '--candidate', 'candidate_001']
+    assert not result['decision']['witnesses_on_tested_grid'] and not result['evidence']
+    text = invoke('--comparison', folder, '--grid', KEY, grid, '--policy', 'stop_on_violation', '--text')
+    assert '432000' in text and KEY in text and 'candidate_003' in text
+    assert 'Aucun calcul de jeu lancé' in text
+
+
+def test_reject_foreign_summary_and_changed_unexamined_point(ready, tmp_path):
+    folder, source, grid, summary = ready
+    (tmp_path / 'execution.completed.json').write_text('{}')
+    (tmp_path / 'report.json').write_text(json.dumps(source))
+    args = ['--comparison', folder]
+    assert invoke(*args, '--result', KEY, CENTER, tmp_path, expected=2)['status'] == 'refused'
+    path = Path(summary['jobs'][SHORT]) / 'scenario_1.json'
+    original = path.read_bytes()
+    try:
+        path.write_bytes(original + b'\n')
+        assert invoke(*args, '--grid', KEY, grid, expected=2)['status'] == 'refused'
+    finally:
+        path.write_bytes(original)
+
+
+@pytest.mark.parametrize('args', [
+    ('--comparison', 'one', '--comparison', 'two'),
+    ('--inventory', 'one', '--inventory', 'two'),
+    ('--comparison', 'one', '--policy', 'complete', '--policy', 'stop_on_violation'),
+])
+def test_no_silent_replacement(args):
+    assert 'répétée' in invoke(*args, expected=2)['error']
